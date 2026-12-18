@@ -33,7 +33,7 @@
 // Swing structure (HH+HL / LH+LL) reads from the same swings, so the stage row,
 // the pattern row and the top/bottom lines all quote the same facts.
 //
-// Request budget: 28 of 40 used.
+// Request budget: 33 of 40 used (28 scan + 5 macro panel).
 // ═══════════════════════════════════════════════════════════════════════════
 indicator("Stage Scanner Final", shorttitle = "Stage Scanner", overlay = true, max_bars_back = 500, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 50)
 
@@ -1237,3 +1237,159 @@ alertcondition(mktConf and not mktConf[1], title = "Market follow-through day co
 alertcondition(dVerd == 1 and wVerd == 1, title = "Snapshot — Daily and Weekly both bullish", message = "{{ticker}}: Daily and Weekly both read BULLISH")
 alertcondition(dVerd == -1 and wVerd == -1, title = "Snapshot — Daily and Weekly both bearish", message = "{{ticker}}: Daily and Weekly both read BEARISH")
 alertcondition(rdrCross, title = "Bottom radar: probable bottom", message = "{{ticker}}: bottom radar reached the entry points, early entry with the stop under the low")
+
+// ═══════════════════════════════════════════════════════════════
+// MACRO / RECESSION RISK — information only
+// ═══════════════════════════════════════════════════════════════
+// Nothing above reads anything from this section, so no stage, verdict,
+// signal or alert can change because of it. It has its own table so the
+// seven rows of the main panel are untouched.
+// Five requests, one per FRED series; every derived figure (3-month average,
+// 52-week low, 8-week and 1-month change, last inversion) is worked out inside
+// that series' own call and returned as a tuple.
+// No [1] on these series: a FRED bar only appears once the number is
+// published and it is final when it appears, so there is no half-formed bar to
+// repaint. Taking [1] would show last period's print and trip the stale flag.
+macOn   = input.bool(true, "Show macro panel", group = "M. Macro")
+macPosS = input.string("Bottom Right", "Macro panel position", options = ["Bottom Right", "Bottom Left", "Middle Right", "Middle Left", "Top Left", "Top Right"], tooltip = "A separate table from the main panel. Keep it in a different corner or the two will overlap.", group = "M. Macro")
+aiCapex = input.string("Rising", "AI capex guidance", options = ["Rising", "Flat", "Cut"], tooltip = "No data feed exists for this. Set it by hand after the hyperscalers report. Cut = red, Flat = amber.", group = "M. Macro")
+
+// The data point's own date (in the series' timezone) and when its period ended.
+// The age is counted from the end of the period, because a monthly print is
+// stamped on the 1st of the month it describes.
+f_macYmd() =>
+    year * 10000 + month * 100 + dayofmonth
+
+f_macEnd(int _span) =>
+    na(time_close) ? time + _span : time_close
+
+// UNRATE, monthly: Sahm = 3-month average minus the lowest 3-month average of
+// the prior 12 months.
+f_macUr() =>
+    _a3 = ta.sma(close, 3)
+    _lo = ta.lowest(_a3, 12)[1]
+    [close, _a3 - _lo, f_macYmd(), f_macEnd(31 * 86400000)]
+
+// ICSA, weekly: 4-week average and how far it sits above its 52-week low.
+f_macCl() =>
+    _a4 = ta.sma(close, 4)
+    _lo = ta.lowest(_a4, 52)
+    [_a4, not na(_lo) and _lo > 0 ? (_a4 / _lo - 1) * 100 : na, f_macYmd(), f_macEnd(7 * 86400000)]
+
+// CCSA, weekly: level and the change over 8 weeks.
+f_macCc() =>
+    [close, close - close[8], f_macYmd(), f_macEnd(7 * 86400000)]
+
+// T10Y2Y, daily: the spread and the last day it was below zero.
+f_macYc() =>
+    var int _lastInv = na
+    if close < 0
+        _lastInv := time
+    [close, _lastInv, f_macYmd(), f_macEnd(86400000)]
+
+// BAMLH0A0HYM2, daily: the spread and its change over 21 trading days (1 month).
+f_macHy() =>
+    [close, close - close[21], f_macYmd(), f_macEnd(86400000)]
+
+[urV, urSahm, urYmd, urEnd] = request.security("FRED:UNRATE", "M", f_macUr(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[clA4, clPct, clYmd, clEnd] = request.security("FRED:ICSA", "W", f_macCl(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[ccV, ccChg, ccYmd, ccEnd]  = request.security("FRED:CCSA", "W", f_macCc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[ycV, ycInv, ycYmd, ycEnd]  = request.security("FRED:T10Y2Y", "D", f_macYc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[hyV, hyChg, hyYmd, hyEnd]  = request.security("FRED:BAMLH0A0HYM2", "D", f_macHy(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
+var array<string> macMon = array.from("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+f_macDate(int _ymd, bool _mo) =>
+    _y = na(_ymd) ? 0 : math.floor(_ymd / 10000)
+    _m = na(_ymd) ? 1 : math.max(1, math.min(12, math.floor((_ymd % 10000) / 100)))
+    _d = na(_ymd) ? 0 : _ymd % 100
+    _mn = array.get(macMon, _m - 1)
+    na(_ymd) ? "–" : _mo ? _mn + " " + str.tostring(_y) : str.tostring(_d, "00") + " " + _mn + " " + str.tostring(_y)
+
+// ⧗ when the period ended longer ago than the release cadence allows.
+f_macStale(int _end, int _days) =>
+    not na(_end) and (timenow - _end) / 86400000.0 > _days
+
+// -1 no data, 0 green, 1 amber, 2 red
+f_macTxt(int _s) =>
+    _s == 2 ? "RED" : _s == 1 ? "AMBER" : _s == 0 ? "GREEN" : "n/a"
+
+f_macBg(int _s) =>
+    _s == 2 ? color.new(#b71c1c, 0) : _s == 1 ? color.new(#f9a825, 0) : _s == 0 ? color.new(#1b5e20, 0) : color.new(#37474f, 0)
+
+f_macFg(int _s) =>
+    _s == 1 ? color.black : color.white
+
+f_macK(float _x) =>
+    na(_x) ? "–" : _x >= 1000000 ? str.tostring(_x / 1000000, "#.##") + "M" : str.tostring(_x / 1000, "#") + "k"
+
+macPos = macPosS == "Bottom Left" ? position.bottom_left : macPosS == "Middle Right" ? position.middle_right : macPosS == "Middle Left" ? position.middle_left : macPosS == "Top Left" ? position.top_left : macPosS == "Top Right" ? position.top_right : position.bottom_right
+var table mt = table.new(macPos, 4, 7, border_width = 1)
+
+f_macCell(int _c, int _r, string _s, color _bg, color _tx) =>
+    table.cell(mt, _c, _r, _s, text_color = _tx, bgcolor = _bg, text_halign = text.align_left, text_size = pSz)
+
+if barstate.islast and macOn
+    _hd = color.new(#263238, 0)
+    _bd = color.new(#37474f, 0)
+
+    // 1 Sahm rule
+    _sS = na(urSahm) ? -1 : urSahm >= 0.50 ? 2 : urSahm >= 0.30 ? 1 : 0
+    _sV = na(urSahm) ? "n/a" : str.tostring(urSahm, "0.00") + " · UR " + str.tostring(urV, "0.0") + "%"
+    _sD = f_macDate(urYmd, true) + (f_macStale(urEnd, 45) ? " ⧗" : "")
+
+    // 2 jobless claims, with continuing claims as an arrow
+    _cS = na(clPct) ? -1 : clPct > 20 ? 2 : clPct >= 10 ? 1 : 0
+    _ccA = na(ccChg) ? "" : ccChg > 0 ? " ▲" : ccChg < 0 ? " ▼" : " ▬"
+    _ccT = na(ccV) ? " · cont n/a" : " · cont " + f_macK(ccV) + _ccA + (f_macStale(ccEnd, 14) ? " ⧗" : "")
+    _cV = na(clA4) ? "n/a" : "4wk " + f_macK(clA4) + " · " + f_pc(clPct) + " vs 52w low" + _ccT
+    _cD = "wk " + f_macDate(clYmd, false) + (f_macStale(clEnd, 14) ? " ⧗" : "")
+
+    // 3 yield curve: inverted = amber, re-steepening after an inversion = red
+    _yInv = not na(ycV) and ycV < 0
+    _yRe  = not na(ycV) and ycV > 0 and not na(ycInv) and (timenow - ycInv) <= 548 * 86400000
+    _yS = na(ycV) ? -1 : _yRe ? 2 : _yInv ? 1 : 0
+    _yV = na(ycV) ? "n/a" : (ycV >= 0 ? "+" : "") + str.tostring(ycV, "0.00") + " pp" + (_yInv ? " · INVERTED" : _yRe ? " · RE-STEEPENING" : "")
+    _yD = f_macDate(ycYmd, false) + (f_macStale(ycEnd, 5) ? " ⧗" : "")
+
+    // 4 high-yield spread
+    _hS = na(hyV) ? -1 : hyV > 5.0 ? 2 : hyV >= 4.0 or (not na(hyChg) and hyChg > 0.50) ? 1 : 0
+    _hV = na(hyV) ? "n/a" : str.tostring(hyV, "0.00") + " · 1m " + (na(hyChg) ? "–" : (hyChg >= 0 ? "+" : "") + str.tostring(hyChg, "0.00"))
+    _hD = f_macDate(hyYmd, false) + (f_macStale(hyEnd, 5) ? " ⧗" : "")
+
+    // 5 AI capex, set by hand
+    _aS = aiCapex == "Cut" ? 2 : aiCapex == "Flat" ? 1 : 0
+
+    _nR = (_sS == 2 ? 1 : 0) + (_cS == 2 ? 1 : 0) + (_yS == 2 ? 1 : 0) + (_hS == 2 ? 1 : 0) + (_aS == 2 ? 1 : 0)
+    _nA = (_sS == 1 ? 1 : 0) + (_cS == 1 ? 1 : 0) + (_yS == 1 ? 1 : 0) + (_hS == 1 ? 1 : 0) + (_aS == 1 ? 1 : 0)
+    // HIGH = 2+ red. ELEVATED = 1 red or 2+ amber. LOW otherwise.
+    _ov = _nR >= 2 ? 2 : _nR == 1 or _nA >= 2 ? 1 : 0
+
+    f_macCell(0, 0, "MACRO", _hd, color.white)
+    f_macCell(1, 0, "value", _hd, color.white)
+    f_macCell(2, 0, "status", _hd, color.white)
+    f_macCell(3, 0, "data date", _hd, color.white)
+    f_macCell(0, 1, "Sahm rule", _bd, color.white)
+    f_macCell(1, 1, _sV, _bd, color.white)
+    f_macCell(2, 1, f_macTxt(_sS), f_macBg(_sS), f_macFg(_sS))
+    f_macCell(3, 1, _sD, _bd, color.white)
+    f_macCell(0, 2, "Jobless claims", _bd, color.white)
+    f_macCell(1, 2, _cV, _bd, color.white)
+    f_macCell(2, 2, f_macTxt(_cS), f_macBg(_cS), f_macFg(_cS))
+    f_macCell(3, 2, _cD, _bd, color.white)
+    f_macCell(0, 3, "Yield curve 10y-2y", _bd, color.white)
+    f_macCell(1, 3, _yV, _bd, color.white)
+    f_macCell(2, 3, f_macTxt(_yS), f_macBg(_yS), f_macFg(_yS))
+    f_macCell(3, 3, _yD, _bd, color.white)
+    f_macCell(0, 4, "HY credit spread", _bd, color.white)
+    f_macCell(1, 4, _hV, _bd, color.white)
+    f_macCell(2, 4, f_macTxt(_hS), f_macBg(_hS), f_macFg(_hS))
+    f_macCell(3, 4, _hD, _bd, color.white)
+    f_macCell(0, 5, "AI capex", _bd, color.white)
+    f_macCell(1, 5, aiCapex + " (set by hand)", _bd, color.white)
+    f_macCell(2, 5, f_macTxt(_aS), f_macBg(_aS), f_macFg(_aS))
+    f_macCell(3, 5, "manual", _bd, color.white)
+    f_macCell(0, 6, "SUMMARY", _hd, color.white)
+    f_macCell(1, 6, "MACRO RISK: " + str.tostring(_nR) + "/5 red, " + str.tostring(_nA) + "/5 amber", _hd, color.white)
+    f_macCell(2, 6, _ov == 2 ? "HIGH" : _ov == 1 ? "ELEVATED" : "LOW", f_macBg(_ov), f_macFg(_ov))
+    f_macCell(3, 6, "", _hd, color.white)
