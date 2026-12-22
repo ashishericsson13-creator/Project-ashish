@@ -54,7 +54,7 @@ brkN    = input.int(26, "Weeks the base is measured over", minval = 8, maxval = 
 baseW   = input.float(45.0, "A base must be no wider than this (%) for a break of it to count", minval = 5.0, maxval = 100.0, step = 1.0, tooltip = "Without this the test is just a half-year high on volume, which fires on anything extended.", group = "1. Scan")
 brkVol  = input.float(1.5, "Breakout volume multiple", minval = 1.0, maxval = 4.0, step = 0.05, tooltip = "Weinstein wants a clear surge in volume. 1.5x the 10-week average is the floor, 2x is better.", group = "1. Scan")
 sPos    = input.string("Top Right", "Panel position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right"], group = "4. Display")
-sSize   = input.string("Small", "Text size", options = ["Tiny", "Small", "Normal"], group = "4. Display")
+sSize   = input.string("Tiny", "Text size", options = ["Tiny", "Small", "Normal"], group = "4. Display")
 maLen   = input.int(30, "Stage average length (weeks)", minval = 10, maxval = 60, tooltip = "Weinstein's 30-week average, about the 150-day.", group = "A. Stage")
 slopeW  = input.int(10, "Weeks used to judge its slope", minval = 4, maxval = 26, group = "A. Stage")
 flatPct = input.float(1.0, "Slope under this % over those weeks counts as flat", minval = 0.1, maxval = 10.0, step = 0.1, group = "A. Stage")
@@ -721,7 +721,7 @@ bool rdrCross = false
 if rdrCond and not na(botMe) and (na(mkLow) or botMe < mkLow * 0.97 or botMe > mkLow * 1.3)
     rdrCross := true
     mkLow := botMe
-plotshape(radarMk and rdrCross, title = "Bottom radar entry (once per low)", style = shape.labelup, location = location.belowbar, color = color.new(#00838f, 0), textcolor = color.white, text = "BTM", size = size.small)
+plotshape(radarMk and rdrCross, title = "Bottom radar entry (once per low)", style = shape.labelup, location = location.belowbar, color = color.new(#00838f, 0), textcolor = color.white, text = "BTM", size = size.tiny)
 plotshape(mkOn and stgChg and stgN == 1, title = "Stage 1 begins", style = shape.labelup, location = location.belowbar, color = color.new(#455a64, 0), textcolor = color.white, text = "S1", size = size.tiny)
 plotshape(mkOn and stgChg and stgN == 2, title = "Stage 2 begins", style = shape.labelup, location = location.belowbar, color = color.new(#1b5e20, 0), textcolor = color.white, text = "S2", size = size.tiny)
 plotshape(mkOn and stgChg and stgN == 3, title = "Stage 3 begins", style = shape.labeldown, location = location.abovebar, color = color.new(#f9a825, 0), textcolor = color.black, text = "S3", size = size.tiny)
@@ -756,13 +756,13 @@ if barstate.islast
     _ok3 = supOn and _near3 and sup3 < close and (na(sup2) or math.abs(sup3 - sup2) / sup2 > 0.005) and (na(_s1) or math.abs(sup3 - _s1) / _s1 > 0.005)
     if _ok1
         supL1 := line.new(bar_index - 2, _s1, bar_index, _s1, extend = extend.both, color = supCol, width = 2, style = line.style_dashed)
-        supB1 := label.new(bar_index, _s1, _age1 + "  " + str.tostring(_s1, format.mintick), style = label.style_label_left, color = supCol, textcolor = color.white, size = size.small)
+        supB1 := label.new(bar_index, _s1, _age1 + "  " + str.tostring(_s1, format.mintick), style = label.style_label_left, color = supCol, textcolor = color.white, size = size.tiny)
     if _ok2
         supL2 := line.new(bar_index - 2, sup2, bar_index, sup2, extend = extend.both, color = color.new(supCol, 35), width = 1, style = line.style_dashed)
-        supB2 := label.new(bar_index, sup2, "2-yr low  " + str.tostring(sup2, format.mintick), style = label.style_label_left, color = color.new(supCol, 35), textcolor = color.white, size = size.small)
+        supB2 := label.new(bar_index, sup2, "2-yr low  " + str.tostring(sup2, format.mintick), style = label.style_label_left, color = color.new(supCol, 35), textcolor = color.white, size = size.tiny)
     if _ok3
         supL3 := line.new(bar_index - 2, sup3, bar_index, sup3, extend = extend.both, color = color.new(supCol, 55), width = 1, style = line.style_dotted)
-        supB3 := label.new(bar_index, sup3, "5-yr low  " + str.tostring(sup3, format.mintick), style = label.style_label_left, color = color.new(supCol, 55), textcolor = color.white, size = size.small)
+        supB3 := label.new(bar_index, sup3, "5-yr low  " + str.tostring(sup3, format.mintick), style = label.style_label_left, color = color.new(supCol, 55), textcolor = color.white, size = size.tiny)
 
 // The major top and bottom, with their exact prices and months, plus the channel.
 if barstate.islast
@@ -775,15 +775,15 @@ if barstate.islast
     line.delete(chLo)
     line.delete(chUp)
     if tbOn and not na(topMe) and not na(topTMe)
-        _tpTxt = "TOP " + str.tostring(topMe, format.mintick) + (topLMe == 1 ? " · live" : " · confirmed") + " · " + str.format_time(topTMe, "MMM yy")
+        _tpTxt = "TOP " + str.tostring(topMe, format.mintick) + (topLMe == 1 ? " · not final" : " · confirmed") + " · " + str.format_time(topTMe, "MMM yy")
         tpLn := line.new(topTMe, topMe, time, topMe, xloc = xloc.bar_time, extend = extend.right, color = tpCol, width = 2, style = line.style_solid)
         tpMk := label.new(topTMe, topMe, "▼", xloc = xloc.bar_time, style = label.style_label_down, color = tpCol, textcolor = color.white, size = size.tiny)
-        tpLb := label.new(time, topMe, _tpTxt, xloc = xloc.bar_time, style = label.style_label_left, color = tpCol, textcolor = color.white, size = size.small)
+        tpLb := label.new(time, topMe, _tpTxt, xloc = xloc.bar_time, style = label.style_label_left, color = tpCol, textcolor = color.white, size = size.tiny)
     if tbOn and not na(botMe) and not na(botTMe)
-        _btTxt = "BOTTOM " + str.tostring(botMe, format.mintick) + (botLMe == 1 ? " · live low" : " · confirmed") + " · " + str.format_time(botTMe, "MMM yy") + (radarOn and nz(rScMe) >= 3 ? " · radar " + str.tostring(nz(rScMe)) + "/22" : "")
+        _btTxt = "BOTTOM " + str.tostring(botMe, format.mintick) + (botLMe == 1 ? " · not final" : " · confirmed") + " · " + str.format_time(botTMe, "MMM yy") + (radarOn and nz(rScMe) >= 3 ? " · radar " + str.tostring(nz(rScMe)) + "/22" : "")
         btLn := line.new(botTMe, botMe, time, botMe, xloc = xloc.bar_time, extend = extend.right, color = btCol, width = 2, style = line.style_solid)
         btMk := label.new(botTMe, botMe, "▲", xloc = xloc.bar_time, style = label.style_label_up, color = btCol, textcolor = color.white, size = size.tiny)
-        btLb := label.new(time, botMe, _btTxt, xloc = xloc.bar_time, style = label.style_label_left, color = btCol, textcolor = color.white, size = size.small)
+        btLb := label.new(time, botMe, _btTxt, xloc = xloc.bar_time, style = label.style_label_left, color = btCol, textcolor = color.white, size = size.tiny)
     if chOn and not na(b0Me) and not na(b1Me) and not na(b0tMe) and not na(b1tMe) and not na(chdMe)
         chLo := line.new(b0tMe, b0Me, b1tMe, b1Me, xloc = xloc.bar_time, extend = extend.right, color = chCol, width = 2, style = line.style_dashed)
         chUp := line.new(b0tMe, b0Me + chdMe, b1tMe, b1Me + chdMe, xloc = xloc.bar_time, extend = extend.right, color = chCol, width = 2, style = line.style_dashed)
@@ -894,7 +894,7 @@ f_recD(recPt _p, string _fmt) =>
 
 // 0 green, 1 amber, 2 red, -1 no data
 f_recW(int _s) =>
-    _s == 0 ? "🟢 GREEN" : _s == 1 ? "🟡 AMBER" : _s == 2 ? "🔴 RED" : "⚪ N/A"
+    _s == 0 ? "🟢" : _s == 1 ? "🟡" : _s == 2 ? "🔴" : "⚪"
 
 f_recSg(float _x, string _f) =>
     na(_x) ? "–" : (_x >= 0 ? "+" : "") + str.tostring(_x, _f)
@@ -912,7 +912,7 @@ f_recSg(float _x, string _f) =>
 //  8 RECESSION: Sahm rule, jobless claims, yield curve, HY spread, AI capex, summary
 pPos = sPos == "Top Left" ? position.top_left : sPos == "Bottom Right" ? position.bottom_right : sPos == "Bottom Left" ? position.bottom_left : sPos == "Middle Right" ? position.middle_right : position.top_right
 pSz  = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.normal : size.small
-pBig = sSize == "Tiny" ? size.small : sSize == "Normal" ? size.large : size.normal
+pBig = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.large : size.normal
 
 var box flBx = na
 var table sc = table.new(pPos, 2, 8, border_width = 1)
@@ -923,7 +923,7 @@ f_cell(int _c, int _r, string _s, color _bg, color _tx) =>
 f_cellB(int _c, int _r, string _s, color _bg, color _tx) =>
     table.cell(sc, _c, _r, _s, text_color = _tx, bgcolor = _bg, text_halign = text.align_left, text_size = pBig)
 
-var array<string> rdrNm = array.from("Capit", "RSI", "Diverg", "Candle", "BB", "Stoch", "10W", "Slope", "Accum", "Stretch", "Base", "ADX", "OBV", "Spring", "DryUp", "Retest", "Doji", "9EMA", "9x21", "HiLow", "BOS", "TrendBrk")
+var array<string> rdrNm = array.from("Panic selling", "RSI turning up", "Selling weaker", "Buy candle", "Back in band", "Stoch turning up", "Above 10W avg", "Trend improving", "More buying", "Far below avg", "Low holding", "Downtrend fading", "Money coming in", "False breakdown", "Sellers drying up", "Low retested", "Doji", "Above 9W avg", "9W above 21W", "Higher low", "Broke last high", "Broke trendline")
 
 f_pat(int _c) =>
     _c == 1 ? "Bullish engulfing" : _c == 2 ? "Hammer" : _c == 3 ? "Morning star" : _c == -1 ? "Bearish engulfing" : _c == -2 ? "Shooting star" : _c == -3 ? "Evening star" : _c == 4 ? "Piercing line" : _c == -4 ? "Dark cloud cover" : _c == 5 ? "Three white soldiers" : _c == -5 ? "Three black crows" : _c == 6 ? "Dragonfly doji" : _c == -6 ? "Gravestone doji" : ""
@@ -932,7 +932,7 @@ f_tick(bool _a, float _x) =>
     na(_x) ? "–" : _a ? "✔" : "✘"
 
 f_vw(int _v) =>
-    na(_v) ? "n/a" : _v == 1 ? "✅ BULLISH" : _v == -1 ? "⛔ BEARISH" : "◷ MIXED"
+    na(_v) ? "n/a" : _v == 1 ? "✅ up" : _v == -1 ? "⛔ down" : "◷ mixed"
 
 if barstate.islast
     for _i = 0 to (array.size(lvLn) > 0 ? array.size(lvLn) - 1 : 0)
@@ -1115,10 +1115,10 @@ if barstate.islast
         _bestLo := _bestLo * 0.97
         _bestHi := _bestHi * 1.03
     _flShow = floorOn and radarOn and (_stg == 1 or _stg == 3 or _stg == 4) and _bestN >= 1
-    _flLead = _liveDn ? "◎ IF IT BREAKS: " : _bestN >= 2 ? "◎ LIKELY FLOOR " : "◎ FLOOR AROUND "
-    _flTx = not _flShow ? "" : _flLead + f_p(_bestLo) + " – " + f_p(_bestHi) + " (" + (_bestN >= 2 ? str.tostring(_bestN) + " levels: " : "") + _bestTx + (_bestN >= 2 ? ")" : " only)")
-    _cfTx = _rdr >= radarStrong and _confOn ? "HIGH confidence" : _rdr >= radarMin and _confOn ? "GOOD confidence" : _rdr >= 3 ? "MEDIUM, not confirmed" : "LOW, still falling"
-    _holdTx = not (_liveDn and radarOn) ? "" : "◎ HOLDING: live low " + f_p(botMe) + " (" + f_pc((close / botMe - 1) * 100) + " off) · radar " + str.tostring(_rdr) + "/22 · " + _cfTx
+    _flLead = _liveDn ? "If it breaks: " : "Likely floor: "
+    _flTx = not _flShow ? "" : _flLead + f_p(_bestLo) + " – " + f_p(_bestHi) + " (" + str.tostring(_bestN) + (_bestN == 1 ? " level)" : " levels agree)")
+    _cfTx = _rdr >= radarStrong and _confOn ? "strong" : _rdr >= radarMin and _confOn ? "good" : _rdr >= 3 ? "not sure yet" : "weak, still falling"
+    _holdTx = not (_liveDn and radarOn) ? "" : "Will this low hold? " + _cfTx
     box.delete(flBx)
     if _flShow
         flBx := box.new(bar_index + 1, _bestHi, bar_index + 2, _bestLo, border_color = color.new(floorCol, 0), border_width = 2, bgcolor = color.new(floorCol, 70), extend = extend.right)
@@ -1130,56 +1130,50 @@ if barstate.islast
     // ROW 1 — STAGE
     _slpWord = na(slpMe) ? "n/a" : slpMe > flatPct ? "rising ▲" : slpMe < -flatPct ? "falling ▼" : "flat ▬"
     _vsMa = na(m30Me) or m30Me <= 0 ? na : (pxMe / m30Me - 1) * 100
-    _maLine = "30W MA " + f_p(m30Me) + " " + _slpWord + " " + f_pc(slpMe) + "/" + str.tostring(slopeW) + "w · price " + f_pc(_vsMa)
-    _swShort = swMe == 2 ? "HH+HL ✔" : swMe == -2 ? "LH+LL ✘" : swMe == -1 ? "HH+HL failing ✘" : "mixed"
-    _volTxt = na(vxMe) ? "vol n/a" : "vol " + str.tostring(vxMe, "#.#") + "×"
-    _rsTxt = isBench ? "RS n/a (is the benchmark)" : na(_rsD) ? "RS n/a" : "RS " + f_pc(_rsD) + (_rsD > 0 ? " ✔" : " ✘")
-    _bhS = na(bhMe) ? "" : f_p(bhMe)
-    _g1 = _stg == 0 ? "Needs " + str.tostring(maLen + slopeW) + " weekly bars before it can be staged"
-          : _stg == 1 ? (na(bhMe) ? "Needs a flat 30W MA, then a base and a breakout" : "Buy only a close over " + _bhS + " on volume, MA turning up")
-          : _stg == 2 ? "Breakout over " + (na(bhMe) ? "the base high" : _bhS) + " on volume, or dip to 10W " + f_p(m10Me)
-          : _stg == 3 ? "Trail stops, take partial profits, no new buys"
-          : "Stay out until the 30W MA flattens, then base + breakout"
-    _g2 = _stg == 1 ? "Stage 2 starts when the MA slope passes +" + str.tostring(flatPct, "#.#") + "%"
-          : _stg == 2 ? "Stop: weekly close under the 30W MA " + f_p(m30Me)
-          : _stg == 3 ? (close < m30Me ? "Price is already under the 30W MA " + f_p(m30Me) + " - Stage 4 once that line turns down" : "Stage 4 if price loses the 30W MA " + f_p(m30Me))
-          : _stg == 4 ? "Reclaim line: 30W MA " + f_p(m30Me)
-          : ""
+    _maLine = "Price " + f_pc(_vsMa) + " vs 30W avg " + f_p(m30Me) + " (" + _slpWord + ")"
+    _swShort = swMe == 2 ? "rising ✔" : swMe == -2 ? "falling ✘" : swMe == -1 ? "weakening ✘" : "mixed"
+    _volTxt = na(vxMe) ? "Volume n/a" : "Volume " + str.tostring(vxMe, "#.#") + "×"
+    _rsTxt = isBench ? "is the benchmark" : na(_rsD) ? "vs " + f_label(benchPick) + " n/a" : "vs " + f_label(benchPick) + " " + f_pc(_rsD) + (_rsD > 0 ? " ✔" : " ✘")
+    _g1 = _stg == 0 ? "Needs " + str.tostring(maLen + slopeW) + " weeks of data"
+          : _stg == 1 ? "Stage 2 starts when the 30W avg turns up"
+          : _stg == 2 ? "Exit: weekly close below " + f_p(m30Me)
+          : _stg == 3 ? (close < m30Me ? "Stage 4 next if the 30W avg turns down" : "Warning: weekly close below " + f_p(m30Me))
+          : "First good sign: back above " + f_p(m30Me)
     _imp  = not na(slpMe) and not na(slp0Me) and slpMe > slp0Me
-    _note = _stg == 4 and _imp and pxMe > m30Me ? "Early Stage 1 sign: over the 30W MA, slope improving"
-          : _stg == 4 and _imp ? "Slope improving: " + f_pc(slpMe) + " vs " + f_pc(slp0Me) + " before"
-          : _stg == 1 and pxMe > m30Me and slpMe > 0 ? "Turning up: price over a MA that has started rising"
-          : _stg == 2 and not na(slp0Me) and slp0Me > flatPct and slpMe < slp0Me * 0.5 ? "MA slope fading: " + f_pc(slpMe) + " vs " + f_pc(slp0Me) + ", watch for Stage 3"
+    _note = _stg == 4 and _imp and pxMe > m30Me ? "Early recovery sign"
+          : _stg == 4 and _imp ? "The fall is slowing"
+          : _stg == 1 and pxMe > m30Me and slpMe > 0 ? "Starting to turn up"
+          : _stg == 2 and not na(slp0Me) and slp0Me > flatPct and slpMe < slp0Me * 0.5 ? "The rise is slowing"
           : ""
-    _r1 = f_stName(_stg) + "  →  " + f_stAct(_stg) + "\n" + _maLine + "\nSwings " + _swShort + " · " + _volTxt + " · " + _rsTxt + "\n" + _g1 + (_g2 == "" ? "" : "\n" + _g2) + (_note == "" ? "" : "\n◆ " + _note)
+    _r1 = f_stName(_stg) + " → " + f_stAct(_stg) + "\n" + _maLine + "\nHighs/lows " + _swShort + " · " + _volTxt + " · " + _rsTxt + "\n" + _g1 + (_note == "" ? "" : "\n◆ " + _note)
     f_cellB(0, 0, "STAGE " + (_stg == 0 ? "–" : str.tostring(_stg)) + "\n" + syminfo.ticker, _stBg, _stTx)
     f_cell(1, 0, _r1, _stBg, _stTx)
 
     // ROW 2 — VERDICT, RSI, VIX, P/E, Daily / Weekly / Monthly
-    _vWord = _early and _vMe < 3 ? "◔ EARLY ENTRY" : _vMe == 3 ? "✅ BUY NOW" : _vMe == 2 ? "► HOLD" : _vMe == 1 ? "👁 WATCH" : _stg == 3 ? "⚠ PROTECT" : "⛔ AVOID"
+    _vWord = _early and _vMe < 3 ? "◔ EARLY BUY" : _vMe == 3 ? "✅ BUY NOW" : _vMe == 2 ? "► HOLD" : _vMe == 1 ? "👁 WATCH" : _stg == 3 ? "⚠ PROTECT" : "⛔ AVOID"
     _vBg = _early and _vMe < 3 ? color.new(#00838f, 0) : _vMe == 3 ? color.new(#00e676, 0) : _vMe == 2 ? _gB : _vMe == 1 ? _nB : _stg == 3 ? _aB : _rB
     _vTx = not (_early and _vMe < 3) and (_vMe == 3 or (_vMe == 0 and _stg == 3)) ? color.black : color.white
     // the same zone the WHEN TO BUY row prints: 30W average up to just over the 10W
     _inBuyZ = not na(m10Me) and not na(m30Me) and pxMe >= m30Me and pxMe <= m10Me * (1 + dipNear / 100)
-    _need = _stg == 0 ? "too new to stage"
-          : _early and _vMe < 3 ? "bottom radar " + str.tostring(_rdr) + "/22, stop under " + f_p(_eStop)
-          : _vMe == 3 ? (nz(bkMe) == 1 ? "breakout over " + f_p(bhMe) : "pullback to 10W " + f_p(m10Me)) + (isBench ? "" : ", RS gaining")
-          : _stg == 2 and (nz(bkMe) == 1 or nz(dpMe) == 1) and not _rsOK ? "entry is there, RS must turn up first"
-          : _stg == 2 and _inBuyZ ? "in the buy zone, needs a full week here on light volume (" + str.tostring(dipVol, "#.##") + "× or less, last week " + (na(vxMe) ? "n/a" : str.tostring(vxMe, "#.#") + "×") + ")" + (na(bhMe) ? "" : " or a close over " + f_p(bhMe))
-          : _stg == 2 ? "wait for a dip to 10W " + f_p(m10Me) + (na(bhMe) ? "" : " or a close over " + f_p(bhMe))
-          : _stg == 1 ? "needs a base breakout" + (na(bhMe) ? "" : " over " + f_p(bhMe)) + (isBench ? "" : " with RS")
-          : _stg == 3 ? "no new buys, protect gains"
-          : "no buys in Stage 4"
-    _mkWarn = ftdOn and not mktConf and _vMe == 3 ? "  ⚠ market unconfirmed" : ""
+    _need = _stg == 0 ? "not enough data"
+          : _early and _vMe < 3 ? "stop " + f_p(_eStop)
+          : _vMe == 3 ? (nz(bkMe) == 1 ? "broke above " + f_p(bhMe) : "dipped to 10W avg " + f_p(m10Me))
+          : _stg == 2 and (nz(bkMe) == 1 or nz(dpMe) == 1) and not _rsOK ? "wait, weaker than " + f_label(benchPick)
+          : _stg == 2 and _inBuyZ ? "wait for a low-volume week" + (na(bhMe) ? "" : " or close above " + f_p(bhMe))
+          : _stg == 2 ? "wait for a dip to " + f_p(m10Me) + (na(bhMe) ? "" : " or close above " + f_p(bhMe))
+          : _stg == 1 ? "wait for a " + (na(bhMe) ? "breakout" : "close above " + f_p(bhMe))
+          : _stg == 3 ? "don't buy, protect profit"
+          : "don't buy, still falling"
+    _mkWarn = ftdOn and not mktConf and _vMe == 3 ? " ⚠ market weak" : ""
     _rsiZ = na(dRsi) ? "" : dRsi >= 70 ? " overbought" : dRsi <= 30 ? " oversold" : dRsi >= 55 ? " strong" : dRsi <= 45 ? " weak" : " neutral"
-    _dLoTx = not na(dRsi) and not na(dRsiLo) and dRsi - dRsiLo >= 2 ? " (4d low " + str.tostring(dRsiLo, "#") + ")" : ""
-    _wLoTx = not na(wRsi) and not na(wRsiLo) and wRsi - wRsiLo >= 2 ? " (4w low " + str.tostring(wRsiLo, "#") + ")" : ""
-    _rsiTxt = "RSI D " + (na(dRsi) ? "–" : str.tostring(dRsi, "#")) + _dLoTx + " · W " + (na(wRsi) ? "–" : str.tostring(wRsi, "#")) + _wLoTx + _rsiZ
-    _vixTxt = not vixOn ? "" : na(vixV) ? "VIX n/a" : f_label(vixPick) + " " + str.tostring(vixV, "#.#") + (na(vixAv) ? "" : vixV > vixAv ? " ▲ " : " ▼ ") + (vixV >= 40 ? "PANIC" : vixV >= 28 ? "FEAR" : vixV >= 20 ? "NERVOUS" : vixV >= 14 ? "NORMAL" : "COMPLACENT")
-    _peTxt = not peOn ? "" : na(epsTTM) ? "P/E n/a" : epsTTM <= 0 ? "P/E loss-making (EPS " + str.tostring(epsTTM, "#.##") + ")" : "P/E " + str.tostring(peV, "#.#") + " (EPS " + str.tostring(epsTTM, "#.##") + ")"
+    _dLoTx = not na(dRsi) and not na(dRsiLo) and dRsi - dRsiLo >= 2 ? " (was " + str.tostring(dRsiLo, "#") + ")" : ""
+    _wLoTx = not na(wRsi) and not na(wRsiLo) and wRsi - wRsiLo >= 2 ? " (was " + str.tostring(wRsiLo, "#") + ")" : ""
+    _rsiTxt = "RSI day " + (na(dRsi) ? "–" : str.tostring(dRsi, "#")) + _dLoTx + " · week " + (na(wRsi) ? "–" : str.tostring(wRsi, "#")) + _wLoTx + (_rsiZ == "" ? "" : " ·" + _rsiZ)
+    _vixTxt = not vixOn ? "" : na(vixV) ? "VIX n/a" : f_label(vixPick) + " " + str.tostring(vixV, "#.#") + (na(vixAv) ? "" : vixV > vixAv ? " ▲ " : " ▼ ") + (vixV >= 40 ? "panic" : vixV >= 28 ? "fear" : vixV >= 20 ? "nervous" : vixV >= 14 ? "normal" : "very calm")
+    _peTxt = not peOn ? "" : na(epsTTM) ? "P/E n/a" : epsTTM <= 0 ? "No P/E, losing money" : "P/E " + str.tostring(peV, "#.#")
     _vpLine = _vixTxt + (_vixTxt != "" and _peTxt != "" ? " · " : "") + _peTxt
-    _mCross = not na(mSince) and mSince <= 6 and not na(mHist) and mHist > 0 ? " · MACD crossed up " + (mSince == 0 ? "this month" : str.tostring(mSince) + "mo ago") : ""
-    _r2 = _vWord + " — " + _need + _mkWarn + "\n" + _rsiTxt + (_vpLine == "" ? "" : "\n" + _vpLine) + "\nDaily " + f_vw(dVerd) + " · Weekly " + f_vw(wVerd) + "\nMonthly " + f_vw(mVerd) + _mCross
+    _mCross = not na(mSince) and mSince <= 6 and not na(mHist) and mHist > 0 ? ", MACD up " + (mSince == 0 ? "this month" : str.tostring(mSince) + "mo ago") : ""
+    _r2 = _vWord + " — " + _need + _mkWarn + "\n" + _rsiTxt + (_vpLine == "" ? "" : "\n" + _vpLine) + "\nDay " + f_vw(dVerd) + " · Week " + f_vw(wVerd) + " · Month " + f_vw(mVerd) + _mCross
     f_cell(0, 1, "◆ " + syminfo.ticker + "\nVERDICT", _vBg, _vTx)
     f_cell(1, 1, _r2, _vBg, _vTx)
 
@@ -1187,9 +1181,9 @@ if barstate.islast
     _mBg = mktConf ? color.new(#00e676, 0) : mktAtt or mktDft ? _aB : _rB
     _mTx = mktConf or mktAtt or mktDft ? color.black : color.white
     _mWord = mktConf ? "✅ GO" : mktAtt or mktDft ? "◷ WAIT" : "⛔ CASH"
-    _mShort = mktConf ? "Confirmed uptrend, follow-through " + str.tostring(bFtd) + " bars ago" : mktDft ? "No follow-through day yet" : mktAtt ? "Rally attempt, day " + str.tostring(bAtt) + " (follow-through from day " + str.tostring(ftdDay) + ")" : "Correction, no rally yet"
-    _mNote = not mktUnd ? "" : mktConf and bRecl == 0 ? " · index not back over its 50D" : " · index under its 50D"
-    _r3 = _mWord + " — " + _mShort + _mNote + "\nStages  S1 " + str.tostring(_c1) + " · S2 " + str.tostring(_c2) + " · S3 " + str.tostring(_c3) + " · S4 " + str.tostring(_c4) + "  (of " + str.tostring(_n) + ")\n✅ " + str.tostring(_cB) + " buy · ► " + str.tostring(_cH) + " hold · 👁 " + str.tostring(_cW) + " watch" + (_buyNames == "" ? "" : "\nBUY: " + _buyNames + (_cB > _buyShown ? " +" + str.tostring(_cB - _buyShown) : "")) + (array.get(rMiss, 0) > 0 ? "\n⚠ " + str.tostring(array.get(rMiss, 0)) + " symbol(s) not resolving" : "")
+    _mShort = mktConf ? "uptrend confirmed " + (bFtd == 0 ? "today" : str.tostring(bFtd) + "d ago") : mktDft ? "no strong up day yet" : mktAtt ? "rally day " + str.tostring(bAtt) + ", needs a strong up day" : "market is falling"
+    _mNote = not mktUnd ? "" : "\n" + f_label(benchPick) + " is below its 50D avg"
+    _r3 = _mWord + " — " + _mShort + _mNote + "\nStage 1: " + str.tostring(_c1) + " · 2: " + str.tostring(_c2) + " · 3: " + str.tostring(_c3) + " · 4: " + str.tostring(_c4) + " (of " + str.tostring(_n) + ")\n✅ " + str.tostring(_cB) + " buy · ► " + str.tostring(_cH) + " hold · 👁 " + str.tostring(_cW) + " watch" + (_buyNames == "" ? "" : "\nBUY: " + _buyNames + (_cB > _buyShown ? " +" + str.tostring(_cB - _buyShown) : "")) + (array.get(rMiss, 0) > 0 ? "\n⚠ " + str.tostring(array.get(rMiss, 0)) + " symbols not found" : "")
     f_cell(0, 2, "★ MARKET\n" + f_label(benchPick) + " · " + _mName, _mBg, _mTx)
     f_cell(1, 2, _r3, _mBg, _mTx)
 
@@ -1202,12 +1196,12 @@ if barstate.islast
         _qAvl   = (na(m30Me) ? 0 : 1) + (na(w200) ? 0 : 1) + (na(dD200) ? 0 : 1) + (na(dD50) ? 0 : 1)
         _qAbv   = (_qA30 ? 1 : 0) + (_qA200w ? 1 : 0) + (_qA200d ? 1 : 0) + (_qA50d ? 1 : 0)
         _qLnV   = _qAvl == 0 ? 0 : _qAbv == _qAvl ? 1 : _qAbv == 0 ? -1 : 0
-        _qCross = na(dD50) or na(dD200) ? "" : dD50 > dD200 ? "\n50D over 200D" : "\n50D under 200D"
+        _qCross = na(dD50) or na(dD200) ? "" : dD50 > dD200 ? " · 50D above 200D" : " · 50D below 200D"
         _lnWord = _qAvl == 0 ? "n/a" : _qLnV == 1 ? "✅ BULLISH" : _qLnV == -1 ? "⛔ BEARISH" : "◷ MIXED"
         _lnBg = _qAvl == 0 ? _nB : _qLnV == 1 ? _gB : _qLnV == -1 ? _rB : _aB
         _lnTx = _lnBg == _aB ? color.black : color.white
-        f_cell(0, 3, "LINES", _lnBg, _lnTx)
-        f_cell(1, 3, _lnWord + "\n30W " + f_tick(_qA30, m30Me) + "  200W " + f_tick(_qA200w, w200) + "  200D " + f_tick(_qA200d, dD200) + "  50D " + f_tick(_qA50d, dD50) + _qCross, _lnBg, _lnTx)
+        f_cell(0, 3, "PRICE ABOVE\nAVERAGES?", _lnBg, _lnTx)
+        f_cell(1, 3, _lnWord + _qCross + "\n30W " + f_tick(_qA30, m30Me) + "  200W " + f_tick(_qA200w, w200) + "  200D " + f_tick(_qA200d, dD200) + "  50D " + f_tick(_qA50d, dD50), _lnBg, _lnTx)
 
         // ROW 5 — PATTERNS (the swings are the very ones the stage row quotes)
         _qPc  = not na(dP0) and dP0 != 0 ? dP0 : nz(dP1) != 0 ? nz(dP1) : nz(dP2)
@@ -1216,14 +1210,14 @@ if barstate.islast
         _qBk  = na(dBrk) ? 0 : dBrk
         _qSt  = swMe == 2 ? 1 : swMe < 0 ? -1 : 0
         _qPs  = _qCs + _qBk + _qSt
-        _pt1 = _qPc != 0 ? f_pat(_qPc) + " (" + _qAge + ")" : "no candle pattern"
-        _pt2 = _qBk == 1 ? str.tostring(patLook) + "d breakout" : _qBk == -1 ? str.tostring(patLook) + "d breakdown" : "no breakout"
-        _pt3 = "Swings " + (swMe == 2 ? "HH+HL ✔" : swMe == -2 ? "LH+LL ✘" : swMe == -1 ? "HH+HL failing, " + str.tostring(retMe, "#") + "% of the rise given back ✘" : "mixed")
+        _pt1 = _qPc != 0 ? f_pat(_qPc) + " (" + _qAge + ")" : "no candle signal"
+        _pt2 = _qBk == 1 ? "new " + str.tostring(patLook) + "-day high" : _qBk == -1 ? "new " + str.tostring(patLook) + "-day low" : "no breakout"
+        _pt3 = "highs/lows " + (swMe == -1 ? "weakening, lost " + str.tostring(retMe, "#") + "% of the rise ✘" : _swShort)
         _pWord = _qPs >= 1 ? "✅ BULLISH" : _qPs <= -1 ? "⛔ BEARISH" : "◷ NEUTRAL"
         _pBg = _qPs >= 1 ? _gB : _qPs <= -1 ? _rB : _aB
         _pTx = _pBg == _aB ? color.black : color.white
         f_cell(0, 4, "PATTERNS", _pBg, _pTx)
-        f_cell(1, 4, _pWord + "\n" + _pt1 + "\n" + _pt2 + "\n" + _pt3, _pBg, _pTx)
+        f_cell(1, 4, _pWord + " · " + _pt3 + "\n" + _pt1 + " · " + _pt2, _pBg, _pTx)
 
     // ROW 6 — TOP, BOTTOM and the next level each way
     float _up1 = na
@@ -1269,11 +1263,11 @@ if barstate.islast
         _pct2 = na(_upT) ? "" : " (" + f_pc((_upT / close - 1) * 100) + ")"
         _pct3 = na(_dn1) ? "" : " (" + f_pc((_dn1 / close - 1) * 100) + ")"
         _pct4 = na(_dnT) ? "" : " (" + f_pc((_dnT / close - 1) * 100) + ")"
-        _topLn = na(topMe) ? "▲ TOP n/a" : "▲ TOP " + f_p(topMe) + (na(topTMe) ? "" : " · " + str.format_time(topTMe, "MMM yy")) + " · " + f_pc((close / topMe - 1) * 100) + (topLMe == 1 ? " (live)" : " (confirmed)")
-        _botLn = na(botMe) ? "▼ BOTTOM n/a" : "▼ BOTTOM " + f_p(botMe) + (na(botTMe) ? "" : " · " + str.format_time(botTMe, "MMM yy")) + " · " + f_pc((close / botMe - 1) * 100) + (botLMe == 1 ? " (live low)" : " (confirmed)") + (radarOn and _rdr >= 3 ? " · radar " + str.tostring(_rdr) + "/22" : "")
-        _upTxt = na(_up1) ? "Above: open air on this chart" : "Next up " + f_p(_up1) + _pct1 + (na(_upT) ? "" : " → " + f_p(_upT) + _pct2)
-        _dnTxt = na(_dn1) ? "Below: no floor on this chart" : "Next down " + f_p(_dn1) + _pct3 + (na(_dnT) ? "" : " → " + f_p(_dnT) + _pct4)
-        f_cell(0, 5, "TOP · BOTTOM\n· LEVELS", color.new(#0d47a1, 0), color.white)
+        _topLn = na(topMe) ? "▲ TOP n/a" : "▲ TOP " + f_p(topMe) + (na(topTMe) ? "" : " · " + str.format_time(topTMe, "MMM yy")) + " · " + f_pc((close / topMe - 1) * 100) + (topLMe == 1 ? " (not final)" : " (confirmed)")
+        _botLn = na(botMe) ? "▼ BOTTOM n/a" : "▼ BOTTOM " + f_p(botMe) + (na(botTMe) ? "" : " · " + str.format_time(botTMe, "MMM yy")) + " · " + f_pc((close / botMe - 1) * 100) + (botLMe == 1 ? " (not final)" : " (confirmed)") + (radarOn and _rdr >= 3 ? " · radar " + str.tostring(_rdr) + "/22" : "")
+        _upTxt = na(_up1) ? "Up: no level above" : "Up: " + f_p(_up1) + _pct1 + (na(_upT) ? "" : " → " + f_p(_upT) + _pct2)
+        _dnTxt = na(_dn1) ? "Down: no level below" : "Down: " + f_p(_dn1) + _pct3 + (na(_dnT) ? "" : " → " + f_p(_dnT) + _pct4)
+        f_cell(0, 5, "TOP, BOTTOM\nLEVELS", color.new(#0d47a1, 0), color.white)
         f_cell(1, 5, _topLn + "\n" + _botLn + "\n" + _upTxt + "\n" + _dnTxt + (_holdTx == "" ? "" : "\n" + _holdTx) + (_flTx == "" ? "" : "\n" + _flTx), color.new(#0d47a1, 0), color.white)
 
     // ROW 7 — WHEN TO BUY: the Weinstein plan, plus the early entry from the bottom radar
@@ -1283,7 +1277,7 @@ if barstate.islast
     _riskP = na(_stopP) or _stopP <= 0 or _stopP >= close ? na : (_stopP / close - 1) * 100
     _rewP  = na(topMe) or topMe <= close or topLMe == 1 ? na : (topMe / close - 1) * 100
     _rr    = na(_riskP) or na(_rewP) or _riskP >= 0 ? na : _rewP / math.abs(_riskP)
-    _rrTxt = na(_riskP) ? "" : "Stop " + f_p(_stopP) + " (" + f_pc(_riskP) + ")" + (na(_rewP) ? "" : " · to top " + f_pc(_rewP) + " · R:R " + str.tostring(_rr, "#.#"))
+    _rrTxt = na(_riskP) ? "" : "Stop " + f_p(_stopP) + " (" + f_pc(_riskP) + ")" + (na(_rewP) ? "" : " · to top " + f_pc(_rewP) + " · reward/risk " + str.tostring(_rr, "#.#"))
     _bpHot = _stg == 2 and nz(bkMe) + nz(dpMe) > 0 and _rsOK and not (not na(_ext) and _ext > 25)
     _bpGo  = _early and _rdr >= radarStrong
     _fRng  = not na(topMe) and not na(botMe) and topMe > botMe ? topMe - botMe : na
@@ -1291,61 +1285,59 @@ if barstate.islast
     _f500  = na(_fRng) ? na : topMe - 0.5 * _fRng
     _f618  = na(_fRng) ? na : topMe - 0.618 * _fRng
     _inZ   = not na(_f382) and close <= _f382 * 1.02 and close >= _f618 * 0.97
-    _fibTx = "38.2% " + f_p(_f382) + " · 50% " + f_p(_f500) + " · 61.8% " + f_p(_f618)
+    _fibTx = f_p(_f382) + " · " + f_p(_f500) + " · " + f_p(_f618)
     _lowRisk = _stg == 3 or (_stg == 2 and not na(_ext) and _ext > 25)
     _rdrOn = _rdrZ and _rdr >= 3
-    _bpHead = _stg == 0 ? "– too new to stage"
-          : _bpGo ? "✅ BOTTOM CONFIRMED — buy half now (radar " + str.tostring(_rdr) + "/22)"
-          : _early ? "◔ EARLY ENTRY — 1/3 starter (radar " + str.tostring(_rdr) + "/22)"
-          : _rdrZ and _rdr >= radarMin and not _confOn and _bnc <= radarLate ? "👁 BOTTOMING — radar " + str.tostring(_rdr) + "/22, needs the 10W reclaim, slope, a base, a higher low or a structure break"
-          : _rdrZ and _rdr >= radarMin ? "⏳ LATE — +" + str.tostring(_bnc, "#") + "% off the low, wait for a pullback"
-          : _rdrOn ? "👁 BOTTOMING? radar " + str.tostring(_rdr) + "/22, needs " + str.tostring(radarMin)
-          : _stg == 4 ? "⛔ NOT YET — Stage 4, radar " + str.tostring(_rdr) + "/22"
-          : _lowRisk and _inZ ? "◔ PULLBACK ZONE — scale in 1/3 here"
-          : _stg == 3 and not na(_f618) and close < _f618 * 0.97 ? "⚠ UNDER THE 61.8% LEVEL — uptrend failing, wait for the radar"
-          : _lowRisk and not na(_f382) ? "⏳ DON'T CHASE — wait for the pullback"
-          : _stg == 3 ? "⚠ STOP BUYING — Stage 3 tops out"
-          : _stg == 1 ? (_above ? "◔ STARTER ZONE (1/3 size)" : "👁 WAIT — still under the 30W MA")
-          : _bpHot ? "✅ START BUYING NOW"
-          : not na(_ext) and _ext > 25 ? "⏸ EXTENDED +" + str.tostring(_ext, "#") + "% — wait for a dip"
-          : "► BUY THE DIP OR BREAKOUT"
-    _bpL2 = _rdrOn ? "Low " + f_p(botMe) + (botLMe == 1 ? " (live)" : "") + " · now " + f_pc(_bnc) + " off it · early sign, higher risk"
-          : _lowRisk and not na(_f382) ? "Pullback zones of the last rise: " + _fibTx
-          : _stg == 4 and _flShow ? (_liveDn ? "Low " + f_p(botMe) + " is " + _cfTx + " · if it breaks: " + f_p(_bestLo) + " – " + f_p(_bestHi) : "Likely floor " + f_p(_bestLo) + " – " + f_p(_bestHi) + " · buy only after the radar confirms there")
-          : _stg == 4 ? "Earliest start: Stage 1, the 30W MA flat and a weekly close over it (" + f_p(m30Me) + ")" + (_imp and _above ? " — early sign is on" : "")
-          : _stg == 3 ? "Only re-enter if price closes over the top " + f_p(topMe) + " with the 30W MA rising"
-          : _stg == 1 ? "Starter: weekly close over the 30W MA " + f_p(m30Me) + ", RS not falling"
-          : _stg == 2 ? "Buy zone " + f_p(m30Me) + " – " + f_p(m10Me * (1 + dipNear / 100)) + " (30W MA to the 10W)"
+    _bpHead = _stg == 0 ? "– not enough data"
+          : _bpGo ? "✅ BUY HALF NOW — bottom confirmed (radar " + str.tostring(_rdr) + "/22)"
+          : _early ? "◔ EARLY BUY — start with 1/3 (radar " + str.tostring(_rdr) + "/22)"
+          : _rdrZ and _rdr >= radarMin and not _confOn and _bnc <= radarLate ? "👁 ALMOST — radar " + str.tostring(_rdr) + "/22, needs a confirming sign"
+          : _rdrZ and _rdr >= radarMin ? "⏳ LATE — up " + str.tostring(_bnc, "#") + "% from the low, wait for a dip"
+          : _rdrOn ? "👁 MAYBE BOTTOMING — radar " + str.tostring(_rdr) + "/22, needs " + str.tostring(radarMin)
+          : _stg == 4 ? "⛔ NOT YET — still falling (radar " + str.tostring(_rdr) + "/22)"
+          : _lowRisk and _inZ ? "◔ DIP ZONE — buy 1/3 here"
+          : _stg == 3 and not na(_f618) and close < _f618 * 0.97 ? "⚠ FELL TOO FAR — wait for the radar"
+          : _lowRisk and not na(_f382) ? "⏳ DON'T CHASE — wait for a dip"
+          : _stg == 3 ? "⚠ STOP BUYING — it is topping"
+          : _stg == 1 ? (_above ? "◔ START SMALL — buy 1/3" : "👁 WAIT — below the 30W avg")
+          : _bpHot ? "✅ BUY NOW"
+          : not na(_ext) and _ext > 25 ? "⏸ TOO HIGH — wait for a dip"
+          : "► BUY A DIP OR A BREAKOUT"
+    _bpL2 = _rdrOn ? "Up " + str.tostring(_bnc, "#.#") + "% from the low " + f_p(botMe) + " · early, risky"
+          : _lowRisk and not na(_f382) ? "Dip zones: " + _fibTx
+          : _stg == 4 and _flShow ? (_liveDn ? "Wait for radar " + str.tostring(radarMin) + " or more" : "Buy only near " + f_p(_bestLo) + " – " + f_p(_bestHi) + ", if the radar agrees")
+          : _stg == 4 ? "Wait: 30W avg flat, then a weekly close above " + f_p(m30Me)
+          : _stg == 3 ? "Buy again only above " + f_p(topMe)
+          : _stg == 1 ? "Start: weekly close above " + f_p(m30Me)
+          : _stg == 2 ? "Buy zone: " + f_p(m30Me) + " – " + f_p(m10Me * (1 + dipNear / 100))
           : ""
-    _bpL3 = _early ? "Stop " + f_p(_eStop) + " (" + f_pc(_eRisk) + ") · first target 30W MA " + f_p(m30Me) + (na(_eTgt) ? "" : " (" + f_pc(_eTgt) + ")") + (na(_eRR) ? "" : " · R:R " + str.tostring(_eRR, "#.#"))
-          : _lowRisk and not na(_f618) ? "1/3 at each zone, stop under " + f_p(_f618 * 0.97) + " (" + f_pc((_f618 * 0.97 / close - 1) * 100) + ")" + (na(w200) ? "" : " · floor 200W MA " + f_p(w200))
-          : _stg == 4 ? "Then: 1/3 starter, add on a base breakout over the high with volume"
-          : _stg == 3 ? "Risk: a close under the 30W MA " + f_p(m30Me) + " turns it into Stage 4"
-          : _stg == 1 ? "Add the rest on a close over " + (na(bhMe) ? "the base high" : f_p(bhMe)) + " with volume " + str.tostring(brkVol, "#.#") + "×+"
-          : _stg == 2 ? "Or add on a close over " + (na(bhMe) ? "the base high" : f_p(bhMe)) + " with volume " + str.tostring(brkVol, "#.#") + "×+"
+    _bpL3 = _early ? "Stop " + f_p(_eStop) + " (" + f_pc(_eRisk) + ")" + (na(_eTgt) ? "" : " · target " + f_p(m30Me) + " (" + f_pc(_eTgt) + ")") + (na(_eRR) ? "" : " · reward/risk " + str.tostring(_eRR, "#.#"))
+          : _lowRisk and not na(_f618) ? "Buy 1/3 at each · stop " + f_p(_f618 * 0.97) + " (" + f_pc((_f618 * 0.97 / close - 1) * 100) + ")" + (na(w200) ? "" : " · 200W avg " + f_p(w200))
+          : _stg == 4 ? "Then buy 1/3, add on a high-volume breakout"
+          : _stg == 3 ? "Risk: weekly close below " + f_p(m30Me)
+          : _stg == 1 or _stg == 2 ? "Add: close above " + (na(bhMe) ? "the recent high" : f_p(bhMe)) + " on " + str.tostring(brkVol, "#.#") + "× volume"
           : ""
     _tg1 = not na(topMe) and topMe > botMe ? botMe + 0.382 * (topMe - botMe) : na
     _tg2 = not na(topMe) and topMe > botMe ? botMe + 0.5 * (topMe - botMe) : na
     _tg3 = not na(topMe) and topMe > botMe ? botMe + 0.618 * (topMe - botMe) : na
-    _bpL4 = _early ? "Targets: " + f_p(_tg1) + " · " + f_p(_tg2) + " · " + f_p(_tg3) + " (38.2 / 50 / 61.8% of the drop) · add over the 30W MA " + f_p(m30Me)
-          : _stg == 4 ? "Bottom so far " + (na(botMe) ? "n/a" : f_p(botMe)) + (botLMe == 1 ? " (live low, can still fall)" : " (confirmed)")
-          : _lowRisk and not na(_f382) ? "Over the top " + f_p(topMe) + " is chasing: half size only, after a base"
+    _bpL4 = _early ? "Targets: " + f_p(_tg1) + " · " + f_p(_tg2) + " · " + f_p(_tg3) + " · add above " + f_p(m30Me)
+          : _stg == 4 ? ""
+          : _lowRisk and not na(_f382) ? "Above " + f_p(topMe) + ": buy half only, after a pause"
           : _stg == 3 ? ""
-          : _stg == 2 ? _rrTxt + (na(e21W) ? "" : " · trail: 21W EMA " + f_p(e21W)) + (na(lastHL) ? "" : " / last higher low " + f_p(lastHL))
+          : _stg == 2 ? _rrTxt + (na(e21W) ? "" : "\nRaise stop: " + f_p(e21W) + " (21W avg)" + (na(lastHL) ? "" : " or " + f_p(lastHL) + " (last low)"))
           : _rrTxt
+    // only the signs that are on, four to a line
     string _chA = ""
-    string _chB = ""
+    int _chN = 0
     if radarOn and _rdr > 0
         for _k = 0 to 21
-            _chip = (f_bit(rBitsMe, _k) ? "✔" : "·") + array.get(rdrNm, _k) + "  "
-            if _k < 11
-                _chA += _chip
-            else
-                _chB += _chip
+            if f_bit(rBitsMe, _k)
+                _chA += (_chN == 0 ? "" : _chN % 4 == 0 ? "\n" : " · ") + array.get(rdrNm, _k)
+                _chN += 1
     _bpBg = _bpGo ? color.new(#00e676, 0) : _early ? color.new(#00838f, 0) : _bpHot ? color.new(#00e676, 0) : _lowRisk and _inZ ? _gB : _stg == 2 ? _gB : _stg == 1 ? _nB : _stg == 3 ? _aB : _rB
     _bpTx = _bpGo or _bpHot or (_stg == 3 and not _early and not _inZ) ? color.black : color.white
     f_cell(0, 6, "WHEN TO\nBUY", _bpBg, _bpTx)
-    f_cell(1, 6, _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\nRadar " + _chA + "\n" + _chB), _bpBg, _bpTx)
+    f_cell(1, 6, _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\n✔ " + _chA), _bpBg, _bpTx)
 
     // ROW 8 — RECESSION
     if recOn
@@ -1372,13 +1364,13 @@ if barstate.islast
         _nAmb  = (_sSahm == 1 ? 1 : 0) + (_sClm == 1 ? 1 : 0) + (_sYc == 1 ? 1 : 0) + (_sHy == 1 ? 1 : 0) + (_sAi == 1 ? 1 : 0)
         _nMis  = (_sSahm < 0 ? 1 : 0) + (_sClm < 0 ? 1 : 0) + (_sYc < 0 ? 1 : 0) + (_sHy < 0 ? 1 : 0)
         _risk  = _nRed >= 3 ? 2 : _nRed >= 1 or _nAmb >= 2 ? 1 : _nMis >= 2 ? -1 : 0
-        _riskW = _risk == 2 ? "HIGH" : _risk == 1 ? "ELEVATED" : _risk == 0 ? "LOW" : "NOT ENOUGH DATA"
-        _lSahm = f_recW(_sSahm) + " · Sahm rule " + (na(_mSahm) ? "–" : str.tostring(_mSahm, "0.00")) + " · UR " + (na(_mUr) ? "–" : str.tostring(_mUr, "0.0") + "%") + " · " + f_recD(recSahm, "MMM yyyy")
-        _lClm  = f_recW(_sClm) + " · Jobless claims 4wk " + (na(_mIcK) ? "–" : str.tostring(_mIcK, "#") + "k") + " · " + (na(_mIcPc) ? "–" : f_recSg(_mIcPc, "0") + "%") + " vs 52w low · cont " + (na(_mCcM) ? "–" : str.tostring(_mCcM, "0.00") + "M") + (na(_mCc) or na(_mCcP) ? "" : _mCc > _mCcP ? " ▲ 4w" : _mCc < _mCcP ? " ▼ 4w" : " ▬ 4w") + " · wk " + f_recD(recIcsa, "dd MMM yyyy")
-        _lYc   = f_recW(_sYc) + " · Yield curve 10y-2y " + f_recSg(_mYc, "0.00") + " pp · " + f_recD(recYc, "dd MMM yyyy")
-        _lHy   = f_recW(_sHy) + " · HY credit spread " + (na(_mHy) ? "–" : str.tostring(_mHy, "0.00")) + " · 1m " + f_recSg(_mHyCh, "0.00") + " · " + f_recD(recHy, "dd MMM yyyy")
-        _lAi   = f_recW(_sAi) + " · AI capex " + aiCapex + " (set by hand)"
-        _lSum  = "MACRO RISK: " + _riskW + " — " + str.tostring(_nRed) + "/5 red, " + str.tostring(_nAmb) + "/5 amber" + (_nMis > 0 ? ", " + str.tostring(_nMis) + " no data" : "")
+        _riskW = _risk == 2 ? "HIGH" : _risk == 1 ? "MEDIUM" : _risk == 0 ? "LOW" : "NO DATA"
+        _lSahm = f_recW(_sSahm) + " Sahm rule " + (na(_mSahm) ? "–" : str.tostring(_mSahm, "0.00")) + " · unemployment " + (na(_mUr) ? "–" : str.tostring(_mUr, "0.0") + "%") + " · " + f_recD(recSahm, "MMM")
+        _lClm  = f_recW(_sClm) + " Jobless claims " + (na(_mIcK) ? "–" : str.tostring(_mIcK, "#") + "k") + " · " + (na(_mIcPc) ? "–" : f_recSg(_mIcPc, "0") + "%") + " vs 1-yr low · ongoing " + (na(_mCcM) ? "–" : str.tostring(_mCcM, "0.00") + "M") + (na(_mCc) or na(_mCcP) ? "" : _mCc > _mCcP ? " ▲" : _mCc < _mCcP ? " ▼" : " ▬") + " · " + f_recD(recIcsa, "dd MMM")
+        _lYc   = f_recW(_sYc) + " Yield curve " + f_recSg(_mYc, "0.00") + " · " + f_recD(recYc, "dd MMM")
+        _lHy   = f_recW(_sHy) + " Junk bond risk " + (na(_mHy) ? "–" : str.tostring(_mHy, "0.00")) + " · 1m " + f_recSg(_mHyCh, "0.00") + " · " + f_recD(recHy, "dd MMM")
+        _lAi   = f_recW(_sAi) + " AI spending " + str.lower(aiCapex) + " (manual)"
+        _lSum = "Risk " + _riskW + ": " + str.tostring(_nRed) + " red, " + str.tostring(_nAmb) + " amber of 5" + (_nMis > 0 ? ", " + str.tostring(_nMis) + " no data" : "")
         _rcBg  = _risk == 2 ? _rB : _risk == 1 ? _aB : _risk == 0 ? _gB : _nB
         _rcTx  = _risk == 1 ? color.black : color.white
         f_cell(0, 7, "RECESSION\n" + _riskW, _rcBg, _rcTx)
