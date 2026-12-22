@@ -175,6 +175,9 @@ chartBase = f_base(syminfo.ticker)
 
 // The three benchmarks, declared ahead of everything that reads them.
 benchPick = chartMkt == 2 ? rsBenc2 : chartMkt == 3 ? rsBenc3 : rsBench
+// A benchmark cannot beat itself, so the relative strength test is skipped for it.
+benchBase = f_base(benchPick)
+isBench   = chartBase == benchBase
 vixOn  = input.bool(true, "Show the fear gauge (VIX) in the panel", group = "8. Valuation")
 vixUS  = input.symbol("CBOE:VIX", "Fear gauge — US and crypto", group = "8. Valuation")
 vixIN  = input.symbol("NSE:INDIAVIX", "Fear gauge — India", group = "8. Valuation")
@@ -495,7 +498,7 @@ f_pushL(string _sym, int _code, float _ret) =>
         _st = int(math.floor(_code / 100))
         _dp = int(math.floor(_code / 10)) % 10
         _bk = _code % 10
-        _rs = na(_ret) or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : _ret > bwNow / bwOld
+        _rs = f_base(_sym) == benchBase ? true : na(_ret) or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : _ret > bwNow / bwOld
         array.push(rSym, f_label(_sym))
         array.push(rStg, nz(_st))
         array.push(rVer, f_verdict(nz(_st), nz(_dp), nz(_bk), _rs))
@@ -857,13 +860,16 @@ f_recClaims() =>
     _low = ta.lowest(_avg, 52)
     recPt.new(_avg, _low, time)
 
+f_recCont() =>
+    recPt.new(close, close[4], time)
+
 f_recMonth() =>
     recPt.new(close, close[21], time)
 
 recSahm = request.security("FRED:SAHMREALTIME", "M", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 recUr   = request.security("FRED:UNRATE", "M", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 recIcsa = request.security("FRED:ICSA", "W", f_recClaims(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-recCcsa = request.security("FRED:CCSA", "W", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+recCcsa = request.security("FRED:CCSA", "W", f_recCont(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 recYc   = request.security("FRED:T10Y2Y", "D", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 recHy   = request.security("FRED:BAMLH0A0HYM2", "D", f_recMonth(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 
@@ -1041,7 +1047,7 @@ if barstate.islast
 
     // this chart's numbers
     _stg  = stgN
-    _rsOK = na(ogMe) or ogMe <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : pxMe / ogMe > bwNow / bwOld
+    _rsOK = isBench ? true : na(ogMe) or ogMe <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : pxMe / ogMe > bwNow / bwOld
     _rsD  = na(ogMe) or ogMe <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? na : (pxMe / ogMe - bwNow / bwOld) * 100
     _vMe  = f_verdict(_stg, nz(dpMe), nz(bkMe), _rsOK)
     _stBg = f_stCol(_stg)
@@ -1127,7 +1133,7 @@ if barstate.islast
     _maLine = "30W MA " + f_p(m30Me) + " " + _slpWord + " " + f_pc(slpMe) + "/" + str.tostring(slopeW) + "w · price " + f_pc(_vsMa)
     _swShort = swMe == 2 ? "HH+HL ✔" : swMe == -2 ? "LH+LL ✘" : swMe == -1 ? "HH+HL failing ✘" : "mixed"
     _volTxt = na(vxMe) ? "vol n/a" : "vol " + str.tostring(vxMe, "#.#") + "×"
-    _rsTxt = na(_rsD) ? "RS n/a" : "RS " + f_pc(_rsD) + (_rsD > 0 ? " ✔" : " ✘")
+    _rsTxt = isBench ? "RS n/a (is the benchmark)" : na(_rsD) ? "RS n/a" : "RS " + f_pc(_rsD) + (_rsD > 0 ? " ✔" : " ✘")
     _bhS = na(bhMe) ? "" : f_p(bhMe)
     _g1 = _stg == 0 ? "Needs " + str.tostring(maLen + slopeW) + " weekly bars before it can be staged"
           : _stg == 1 ? (na(bhMe) ? "Needs a flat 30W MA, then a base and a breakout" : "Buy only a close over " + _bhS + " on volume, MA turning up")
@@ -1155,10 +1161,10 @@ if barstate.islast
     _vTx = not (_early and _vMe < 3) and (_vMe == 3 or (_vMe == 0 and _stg == 3)) ? color.black : color.white
     _need = _stg == 0 ? "too new to stage"
           : _early and _vMe < 3 ? "bottom radar " + str.tostring(_rdr) + "/22, stop under " + f_p(_eStop)
-          : _vMe == 3 ? (nz(bkMe) == 1 ? "breakout over " + f_p(bhMe) : "pullback to 10W " + f_p(m10Me)) + ", RS gaining"
+          : _vMe == 3 ? (nz(bkMe) == 1 ? "breakout over " + f_p(bhMe) : "pullback to 10W " + f_p(m10Me)) + (isBench ? "" : ", RS gaining")
           : _stg == 2 and (nz(bkMe) == 1 or nz(dpMe) == 1) and not _rsOK ? "entry is there, RS must turn up first"
           : _stg == 2 ? "wait for a dip to 10W " + f_p(m10Me) + (na(bhMe) ? "" : " or a close over " + f_p(bhMe))
-          : _stg == 1 ? "needs a base breakout" + (na(bhMe) ? "" : " over " + f_p(bhMe)) + " with RS"
+          : _stg == 1 ? "needs a base breakout" + (na(bhMe) ? "" : " over " + f_p(bhMe)) + (isBench ? "" : " with RS")
           : _stg == 3 ? "no new buys, protect gains"
           : "no buys in Stage 4"
     _mkWarn = ftdOn and not mktConf and _vMe == 3 ? "  ⚠ market unconfirmed" : ""
@@ -1237,11 +1243,24 @@ if barstate.islast
                     _dn1 := _lv
                 else if na(_dn2) or _lv > _dn2
                     _dn2 := _lv
-    // Past the last level drawn, the major top / bottom is what is left.
-    _upFb = not na(topMe) and topMe > close * 1.005 and (na(_up1) or math.abs(topMe - _up1) / _up1 * 100 > 1.0)
-    _dnFb = not na(botMe) and botMe < close * 0.995 and (na(_dn1) or math.abs(botMe - _dn1) / _dn1 * 100 > 1.0)
-    _upT = na(_up2) and _upFb ? topMe : _up2
-    _dnT = na(_dn2) and _dnFb ? botMe : _dn2
+    // The major top and bottom are levels too: slot them in by distance from
+    // price, unless a level already drawn sits within 1% of them.
+    _upFb = not na(topMe) and topMe > close * 1.005 and (na(_up1) or math.abs(topMe / _up1 - 1) > 0.01) and (na(_up2) or math.abs(topMe / _up2 - 1) > 0.01)
+    _dnFb = not na(botMe) and botMe < close * 0.995 and (na(_dn1) or math.abs(botMe / _dn1 - 1) > 0.01) and (na(_dn2) or math.abs(botMe / _dn2 - 1) > 0.01)
+    if _upFb
+        if na(_up1) or topMe < _up1
+            _up2 := _up1
+            _up1 := topMe
+        else if na(_up2) or topMe < _up2
+            _up2 := topMe
+    if _dnFb
+        if na(_dn1) or botMe > _dn1
+            _dn2 := _dn1
+            _dn1 := botMe
+        else if na(_dn2) or botMe > _dn2
+            _dn2 := botMe
+    _upT = _up2
+    _dnT = _dn2
     if close > 0
         _pct1 = na(_up1) ? "" : " (" + f_pc((_up1 / close - 1) * 100) + ")"
         _pct2 = na(_upT) ? "" : " (" + f_pc((_upT / close - 1) * 100) + ")"
@@ -1352,7 +1371,7 @@ if barstate.islast
         _risk  = _nRed >= 3 ? 2 : _nRed >= 1 or _nAmb >= 2 ? 1 : _nMis >= 2 ? -1 : 0
         _riskW = _risk == 2 ? "HIGH" : _risk == 1 ? "ELEVATED" : _risk == 0 ? "LOW" : "NOT ENOUGH DATA"
         _lSahm = f_recW(_sSahm) + " · Sahm rule " + (na(_mSahm) ? "–" : str.tostring(_mSahm, "0.00")) + " · UR " + (na(_mUr) ? "–" : str.tostring(_mUr, "0.0") + "%") + " · " + f_recD(recSahm, "MMM yyyy")
-        _lClm  = f_recW(_sClm) + " · Jobless claims 4wk " + (na(_mIcK) ? "–" : str.tostring(_mIcK, "#") + "k") + " · " + (na(_mIcPc) ? "–" : f_recSg(_mIcPc, "0") + "%") + " vs 52w low · cont " + (na(_mCcM) ? "–" : str.tostring(_mCcM, "0.00") + "M") + (na(_mCc) or na(_mCcP) ? "" : _mCc > _mCcP ? " ▲" : _mCc < _mCcP ? " ▼" : " ▬") + " · wk " + f_recD(recIcsa, "dd MMM yyyy")
+        _lClm  = f_recW(_sClm) + " · Jobless claims 4wk " + (na(_mIcK) ? "–" : str.tostring(_mIcK, "#") + "k") + " · " + (na(_mIcPc) ? "–" : f_recSg(_mIcPc, "0") + "%") + " vs 52w low · cont " + (na(_mCcM) ? "–" : str.tostring(_mCcM, "0.00") + "M") + (na(_mCc) or na(_mCcP) ? "" : _mCc > _mCcP ? " ▲ 4w" : _mCc < _mCcP ? " ▼ 4w" : " ▬ 4w") + " · wk " + f_recD(recIcsa, "dd MMM yyyy")
         _lYc   = f_recW(_sYc) + " · Yield curve 10y-2y " + f_recSg(_mYc, "0.00") + " pp · " + f_recD(recYc, "dd MMM yyyy")
         _lHy   = f_recW(_sHy) + " · HY credit spread " + (na(_mHy) ? "–" : str.tostring(_mHy, "0.00")) + " · 1m " + f_recSg(_mHyCh, "0.00") + " · " + f_recD(recHy, "dd MMM yyyy")
         _lAi   = f_recW(_sAi) + " · AI capex " + aiCapex + " (set by hand)"
