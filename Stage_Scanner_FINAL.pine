@@ -1159,10 +1159,13 @@ if barstate.islast
     _vWord = _early and _vMe < 3 ? "◔ EARLY ENTRY" : _vMe == 3 ? "✅ BUY NOW" : _vMe == 2 ? "► HOLD" : _vMe == 1 ? "👁 WATCH" : _stg == 3 ? "⚠ PROTECT" : "⛔ AVOID"
     _vBg = _early and _vMe < 3 ? color.new(#00838f, 0) : _vMe == 3 ? color.new(#00e676, 0) : _vMe == 2 ? _gB : _vMe == 1 ? _nB : _stg == 3 ? _aB : _rB
     _vTx = not (_early and _vMe < 3) and (_vMe == 3 or (_vMe == 0 and _stg == 3)) ? color.black : color.white
+    // the same zone the WHEN TO BUY row prints: 30W average up to just over the 10W
+    _inBuyZ = not na(m10Me) and not na(m30Me) and pxMe >= m30Me and pxMe <= m10Me * (1 + dipNear / 100)
     _need = _stg == 0 ? "too new to stage"
           : _early and _vMe < 3 ? "bottom radar " + str.tostring(_rdr) + "/22, stop under " + f_p(_eStop)
           : _vMe == 3 ? (nz(bkMe) == 1 ? "breakout over " + f_p(bhMe) : "pullback to 10W " + f_p(m10Me)) + (isBench ? "" : ", RS gaining")
           : _stg == 2 and (nz(bkMe) == 1 or nz(dpMe) == 1) and not _rsOK ? "entry is there, RS must turn up first"
+          : _stg == 2 and _inBuyZ ? "in the buy zone, needs a full week here on light volume (" + str.tostring(dipVol, "#.##") + "× or less, last week " + (na(vxMe) ? "n/a" : str.tostring(vxMe, "#.#") + "×") + ")" + (na(bhMe) ? "" : " or a close over " + f_p(bhMe))
           : _stg == 2 ? "wait for a dip to 10W " + f_p(m10Me) + (na(bhMe) ? "" : " or a close over " + f_p(bhMe))
           : _stg == 1 ? "needs a base breakout" + (na(bhMe) ? "" : " over " + f_p(bhMe)) + (isBench ? "" : " with RS")
           : _stg == 3 ? "no new buys, protect gains"
@@ -1175,7 +1178,7 @@ if barstate.islast
     _vixTxt = not vixOn ? "" : na(vixV) ? "VIX n/a" : f_label(vixPick) + " " + str.tostring(vixV, "#.#") + (na(vixAv) ? "" : vixV > vixAv ? " ▲ " : " ▼ ") + (vixV >= 40 ? "PANIC" : vixV >= 28 ? "FEAR" : vixV >= 20 ? "NERVOUS" : vixV >= 14 ? "NORMAL" : "COMPLACENT")
     _peTxt = not peOn ? "" : na(epsTTM) ? "P/E n/a" : epsTTM <= 0 ? "P/E loss-making (EPS " + str.tostring(epsTTM, "#.##") + ")" : "P/E " + str.tostring(peV, "#.#") + " (EPS " + str.tostring(epsTTM, "#.##") + ")"
     _vpLine = _vixTxt + (_vixTxt != "" and _peTxt != "" ? " · " : "") + _peTxt
-    _mCross = not na(mSince) and mSince <= 6 ? " · MACD crossed up " + (mSince == 0 ? "this month" : str.tostring(mSince) + "mo ago") : ""
+    _mCross = not na(mSince) and mSince <= 6 and not na(mHist) and mHist > 0 ? " · MACD crossed up " + (mSince == 0 ? "this month" : str.tostring(mSince) + "mo ago") : ""
     _r2 = _vWord + " — " + _need + _mkWarn + "\n" + _rsiTxt + (_vpLine == "" ? "" : "\n" + _vpLine) + "\nDaily " + f_vw(dVerd) + " · Weekly " + f_vw(wVerd) + "\nMonthly " + f_vw(mVerd) + _mCross
     f_cell(0, 1, "◆ " + syminfo.ticker + "\nVERDICT", _vBg, _vTx)
     f_cell(1, 1, _r2, _vBg, _vTx)
