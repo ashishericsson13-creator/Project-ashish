@@ -1,0 +1,1344 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════
+// STAGE SCANNER FINAL — Weinstein Stage Analysis with ONE rulebook
+// ═══════════════════════════════════════════════════════════════════════════
+// The same function (f_core) stages the chart you are looking at AND every
+// symbol in the watchlist, so the two can never disagree with each other.
+//
+// THE RULEBOOK (always on weekly bars, whatever timeframe the chart is on)
+//   The line   the 30-week simple average (about the 150-day) and how much it
+//              moved over the last 10 weeks (flat = inside +/-1%).
+//   Stage 2    ADVANCING  average rising and price above it. A 2% cushion
+//                         under the average is allowed (pullback to the line).
+//   Stage 3    TOPPING    average flat after it was rising; or rising with
+//                         price well under it; or just rolled over with price
+//                         still above it.
+//   Stage 4    DECLINING  average falling and price under it (or a rally above
+//                         an average that was already falling).
+//   Stage 1    BASING     average flat after it was falling.
+//   Action     1 WATCH   2 BUY   3 PROTECT   4 AVOID   (Weinstein's own words)
+//
+// BUY needs the stage to allow it, then a trigger, then relative strength:
+//   Stage 2: breakout from a base on volume, or a light-volume pullback to the
+//            10-week average.   Stage 1: breakout over the base on volume.
+//   And the stock must be beating the benchmark over the last 26 weeks.
+//
+// TOP AND BOTTOM come from one swing rule: a swing is confirmed only after a
+// reversal of at least 20% (or 3 weekly ATRs, whichever is larger).
+//   TOP     the highest high of the current or latest advance. Exact price
+//           of the wick, with its month. "live" while price is still making it.
+//   BOTTOM  Stage 1/4: the lowest low of the decline so far (live).
+//           Stage 2/3: the low where the current advance began (it only moves
+//           if price makes a lower low than that).
+// Swing structure (HH+HL / LH+LL) reads from the same swings, so the stage row,
+// the pattern row and the top/bottom lines all quote the same facts.
+//
+// Request budget: 34 of 40 used (28 for the scan, 6 for the recession row).
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("Stage Scanner Final", shorttitle = "Stage Scanner", overlay = true, max_bars_back = 500, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 50)
+
+// Which market this chart belongs to. Every slot below points at that
+// market's symbol, so 32 requests cover 96 symbols: only the 32 that match
+// the chart are ever fetched.
+mktMode  = input.string("Auto", "Which list to show", options = ["Auto", "US", "India", "Crypto"], tooltip = "Auto follows the chart. Set it by hand if a symbol's exchange is not recognised.", group = "1. Scan")
+autoMkt  = syminfo.type == "crypto" ? 3 : syminfo.prefix == "NSE" or syminfo.prefix == "BSE" ? 2 : 1
+chartMkt = mktMode == "US" ? 1 : mktMode == "India" ? 2 : mktMode == "Crypto" ? 3 : autoMkt
+
+rsBench = input.symbol("AMEX:SPY", "Benchmark — US", group = "1. Scan")
+rsBenc3 = input.symbol("BINANCE:BTCUSDT", "Benchmark for the crypto list", group = "1. Scan")
+rsBenc2 = input.symbol("NSE:NIFTY", "Benchmark for the India list", tooltip = "Relative strength only means anything against the market the stock trades in. Measuring an NSE name against SPY mixes two market cycles and the rupee, and buries a stock leading its own index.", group = "1. Scan")
+rsLen   = input.int(26, "Relative strength lookback (weeks)", minval = 5, maxval = 104, tooltip = "The stock's return over this many weeks against the benchmark's. A buy needs the stock to be ahead.", group = "1. Scan")
+dipNear = input.float(3.0, "A pullback counts within this % of the 10-week average", minval = 0.2, maxval = 15.0, step = 0.1, group = "1. Scan")
+dipVol  = input.float(1.0, "Light volume is under this multiple of the 10-week average", minval = 0.3, maxval = 2.0, step = 0.05, group = "1. Scan")
+brkN    = input.int(26, "Weeks the base is measured over", minval = 8, maxval = 104, tooltip = "The breakout level is the highest high of this many weeks. Weinstein's bases run months, so half a year is the default.", group = "1. Scan")
+baseW   = input.float(45.0, "A base must be no wider than this (%) for a break of it to count", minval = 5.0, maxval = 100.0, step = 1.0, tooltip = "Without this the test is just a half-year high on volume, which fires on anything extended.", group = "1. Scan")
+brkVol  = input.float(1.5, "Breakout volume multiple", minval = 1.0, maxval = 4.0, step = 0.05, tooltip = "Weinstein wants a clear surge in volume. 1.5x the 10-week average is the floor, 2x is better.", group = "1. Scan")
+sPos    = input.string("Top Right", "Panel position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right"], group = "4. Display")
+sSize   = input.string("Small", "Text size", options = ["Tiny", "Small", "Normal"], group = "4. Display")
+maLen   = input.int(30, "Stage average length (weeks)", minval = 10, maxval = 60, tooltip = "Weinstein's 30-week average, about the 150-day.", group = "A. Stage")
+slopeW  = input.int(10, "Weeks used to judge its slope", minval = 4, maxval = 26, group = "A. Stage")
+flatPct = input.float(1.0, "Slope under this % over those weeks counts as flat", minval = 0.1, maxval = 10.0, step = 0.1, group = "A. Stage")
+tolPct  = input.float(2.0, "Cushion under a rising average still counted as Stage 2 (%)", minval = 0.0, maxval = 10.0, step = 0.5, tooltip = "A pullback that touches or dips just under the line is a test of it, not the end of the advance.", group = "A. Stage")
+deepPct = input.float(10.0, "Price this far under a still-rising average = Stage 4 (%)", minval = 4.0, maxval = 30.0, step = 1.0, tooltip = "The 30-week average lags. When price has already fallen this far below it, the decline is real even though the line has not turned down yet.", group = "A. Stage")
+radarOn  = input.bool(true, "Bottom radar (early bottom finder)", tooltip = "Twenty-two independent clues that a decline is ending: selling climax, oversold RSI turning up, divergence, reversal candle, Bollinger reclaim, Stochastic RSI cross, 10-week reclaim, the 30-week slope improving, accumulation volume, a stretched price, a base that holds, a fading ADX trend, an OBV divergence, a Wyckoff spring (a dip under the range low that closes back above), volume drying up a retest of the earlier low, a doji, the 9-week EMA reclaim, the 9 / 21 EMA cross, a higher low, a break of the last lower high and a break above the falling trendline. Reversal candles include the hammer, engulfing, key reversal, morning star, piercing line and dragonfly doji. Each clue that is true adds one point.", group = "C. Bottom radar")
+radarMin = input.int(9, "Points for an early entry", minval = 3, maxval = 21, tooltip = "9 of 22 = probable bottom, but an entry also needs one confirming clue: the 10-week reclaim, the 30-week slope improving, or a base that holds for 3+ weeks.", group = "C. Bottom radar")
+radarStrong = input.int(13, "Points for a confirmed bottom", minval = 4, maxval = 22, group = "C. Bottom radar")
+radarLate = input.float(30.0, "Too late once price is this % above the low", minval = 10.0, maxval = 100.0, step = 5.0, group = "C. Bottom radar")
+radarMk   = input.bool(true, "Mark the first week the radar reaches the entry points (BTM)", group = "C. Bottom radar")
+floorOn   = input.bool(true, "Likely floor zone (shaded box + panel line)", tooltip = "Collects support levels below price: Fibonacci 50 / 61.8 / 78.6 of the last advance, the 200-week average, the previous major bottoms, the channel rail and the 52 / 104 / 260-week lows. The zone where the most of them agree is the likely floor.", group = "C. Bottom radar")
+floorCol  = input.color(#006064, "Floor zone colour", group = "C. Bottom radar")
+swPct   = input.float(20.0, "Smallest reversal that makes a major top or bottom (%)", minval = 5.0, maxval = 60.0, step = 1.0, group = "B. Top & bottom")
+swAtr   = input.float(3.0, "...or this many weekly ATRs, whichever is larger", minval = 0.0, maxval = 8.0, step = 0.5, tooltip = "Keeps a volatile name like a crypto from printing a new 'major' swing on every wobble.", group = "B. Top & bottom")
+retr    = input.float(61.8, "Swings count as failing once this % of the last advance is given back", minval = 30.0, maxval = 100.0, step = 1.0, group = "B. Top & bottom")
+
+us01 = input.symbol("AAPL", "US #1", group = "2. US list")
+in01 = input.symbol("NSE:RELIANCE", "India #1", group = "3. India list")
+cr01 = input.symbol("BINANCE:BTCUSDT", "Crypto #1", group = "4. Crypto list")
+us02 = input.symbol("MSFT", "US #2", group = "2. US list")
+in02 = input.symbol("NSE:HDFCBANK", "India #2", group = "3. India list")
+cr02 = input.symbol("BINANCE:ETHUSDT", "Crypto #2", group = "4. Crypto list")
+us03 = input.symbol("NVDA", "US #3", group = "2. US list")
+in03 = input.symbol("NSE:TCS", "India #3", group = "3. India list")
+cr03 = input.symbol("BINANCE:SOLUSDT", "Crypto #3", group = "4. Crypto list")
+us04 = input.symbol("GOOGL", "US #4", group = "2. US list")
+in04 = input.symbol("NSE:INFY", "India #4", group = "3. India list")
+cr04 = input.symbol("BINANCE:BNBUSDT", "Crypto #4", group = "4. Crypto list")
+us05 = input.symbol("AMZN", "US #5", group = "2. US list")
+in05 = input.symbol("NSE:ICICIBANK", "India #5", group = "3. India list")
+cr05 = input.symbol("BINANCE:XRPUSDT", "Crypto #5", group = "4. Crypto list")
+us06 = input.symbol("META", "US #6", group = "2. US list")
+in06 = input.symbol("NSE:BHARTIARTL", "India #6", group = "3. India list")
+cr06 = input.symbol("BINANCE:ADAUSDT", "Crypto #6", group = "4. Crypto list")
+us07 = input.symbol("AVGO", "US #7", group = "2. US list")
+in07 = input.symbol("NSE:ITC", "India #7", group = "3. India list")
+cr07 = input.symbol("BINANCE:DOGEUSDT", "Crypto #7", group = "4. Crypto list")
+us08 = input.symbol("BRK.B", "US #8", group = "2. US list")
+in08 = input.symbol("NSE:LT", "India #8", group = "3. India list")
+cr08 = input.symbol("BINANCE:AVAXUSDT", "Crypto #8", group = "4. Crypto list")
+us09 = input.symbol("LLY", "US #9", group = "2. US list")
+in09 = input.symbol("NSE:SBIN", "India #9", group = "3. India list")
+cr09 = input.symbol("BINANCE:LINKUSDT", "Crypto #9", group = "4. Crypto list")
+us10 = input.symbol("UNH", "US #10", group = "2. US list")
+in10 = input.symbol("NSE:AXISBANK", "India #10", group = "3. India list")
+cr10 = input.symbol("BINANCE:DOTUSDT", "Crypto #10", group = "4. Crypto list")
+us11 = input.symbol("V", "US #11", group = "2. US list")
+in11 = input.symbol("NSE:KOTAKBANK", "India #11", group = "3. India list")
+cr11 = input.symbol("BINANCE:TRXUSDT", "Crypto #11", group = "4. Crypto list")
+us12 = input.symbol("JPM", "US #12", group = "2. US list")
+in12 = input.symbol("NSE:HINDUNILVR", "India #12", group = "3. India list")
+cr12 = input.symbol("BINANCE:LTCUSDT", "Crypto #12", group = "4. Crypto list")
+us13 = input.symbol("XOM", "US #13", group = "2. US list")
+in13 = input.symbol("NSE:BAJFINANCE", "India #13", group = "3. India list")
+cr13 = input.symbol("BINANCE:BCHUSDT", "Crypto #13", group = "4. Crypto list")
+us14 = input.symbol("CVX", "US #14", group = "2. US list")
+in14 = input.symbol("NSE:MARUTI", "India #14", group = "3. India list")
+cr14 = input.symbol("BINANCE:ATOMUSDT", "Crypto #14", group = "4. Crypto list")
+us15 = input.symbol("COST", "US #15", group = "2. US list")
+in15 = input.symbol("NSE:SUNPHARMA", "India #15", group = "3. India list")
+cr15 = input.symbol("BINANCE:UNIUSDT", "Crypto #15", group = "4. Crypto list")
+us16 = input.symbol("KO", "US #16", group = "2. US list")
+in16 = input.symbol("NSE:TITAN", "India #16", group = "3. India list")
+cr16 = input.symbol("BINANCE:ETCUSDT", "Crypto #16", group = "4. Crypto list")
+us17 = input.symbol("NKE", "US #17", group = "2. US list")
+in17 = input.symbol("NSE:ASIANPAINT", "India #17", group = "3. India list")
+cr17 = input.symbol("BINANCE:XLMUSDT", "Crypto #17", group = "4. Crypto list")
+us18 = input.symbol("TSLA", "US #18", group = "2. US list")
+in18 = input.symbol("NSE:NTPC", "India #18", group = "3. India list")
+cr18 = input.symbol("BINANCE:NEARUSDT", "Crypto #18", group = "4. Crypto list")
+us19 = input.symbol("CRM", "US #19", group = "2. US list")
+in19 = input.symbol("NSE:TATASTEEL", "India #19", group = "3. India list")
+cr19 = input.symbol("BINANCE:FILUSDT", "Crypto #19", group = "4. Crypto list")
+us20 = input.symbol("ORCL", "US #20", group = "2. US list")
+in20 = input.symbol("NSE:WIPRO", "India #20", group = "3. India list")
+cr20 = input.symbol("BINANCE:APTUSDT", "Crypto #20", group = "4. Crypto list")
+
+sym01 = chartMkt == 2 ? in01 : chartMkt == 3 ? cr01 : us01
+sym02 = chartMkt == 2 ? in02 : chartMkt == 3 ? cr02 : us02
+sym03 = chartMkt == 2 ? in03 : chartMkt == 3 ? cr03 : us03
+sym04 = chartMkt == 2 ? in04 : chartMkt == 3 ? cr04 : us04
+sym05 = chartMkt == 2 ? in05 : chartMkt == 3 ? cr05 : us05
+sym06 = chartMkt == 2 ? in06 : chartMkt == 3 ? cr06 : us06
+sym07 = chartMkt == 2 ? in07 : chartMkt == 3 ? cr07 : us07
+sym08 = chartMkt == 2 ? in08 : chartMkt == 3 ? cr08 : us08
+sym09 = chartMkt == 2 ? in09 : chartMkt == 3 ? cr09 : us09
+sym10 = chartMkt == 2 ? in10 : chartMkt == 3 ? cr10 : us10
+sym11 = chartMkt == 2 ? in11 : chartMkt == 3 ? cr11 : us11
+sym12 = chartMkt == 2 ? in12 : chartMkt == 3 ? cr12 : us12
+sym13 = chartMkt == 2 ? in13 : chartMkt == 3 ? cr13 : us13
+sym14 = chartMkt == 2 ? in14 : chartMkt == 3 ? cr14 : us14
+sym15 = chartMkt == 2 ? in15 : chartMkt == 3 ? cr15 : us15
+sym16 = chartMkt == 2 ? in16 : chartMkt == 3 ? cr16 : us16
+sym17 = chartMkt == 2 ? in17 : chartMkt == 3 ? cr17 : us17
+sym18 = chartMkt == 2 ? in18 : chartMkt == 3 ? cr18 : us18
+sym19 = chartMkt == 2 ? in19 : chartMkt == 3 ? cr19 : us19
+sym20 = chartMkt == 2 ? in20 : chartMkt == 3 ? cr20 : us20
+
+// 1 US, 2 India, 3 crypto — taken from the symbol string rather than from
+// which input slot it sits in, so any slot can hold anything.
+f_mkt(string _s) =>
+    _u = str.upper(_s)
+    str.contains(_u, "NSE:") or str.contains(_u, "BSE:") ? 2 : str.contains(_u, "USDT") or str.contains(_u, "USD.P") or str.contains(_u, "BINANCE") or str.contains(_u, "COINBASE") or str.contains(_u, "BITSTAMP") ? 3 : 1
+
+f_label(string _s) =>
+    _i = str.pos(_s, ":")
+    na(_i) ? _s : str.substring(_s, _i + 1)
+
+// ETHUSD on the chart and ETHUSDT in the list are the same coin. Strip the
+// perpetual marker and the quote currency so the two match.
+f_base(string _s) =>
+    _t = str.upper(f_label(_s))
+    _t := str.endswith(_t, ".P") ? str.substring(_t, 0, str.length(_t) - 2) : _t
+    _t := str.endswith(_t, "USDT") or str.endswith(_t, "USDC") ? str.substring(_t, 0, str.length(_t) - 4) : str.endswith(_t, "USD") ? str.substring(_t, 0, str.length(_t) - 3) : _t
+    _t
+
+chartBase = f_base(syminfo.ticker)
+
+// The three benchmarks, declared ahead of everything that reads them.
+benchPick = chartMkt == 2 ? rsBenc2 : chartMkt == 3 ? rsBenc3 : rsBench
+vixOn  = input.bool(true, "Show the fear gauge (VIX) in the panel", group = "8. Valuation")
+vixUS  = input.symbol("CBOE:VIX", "Fear gauge — US and crypto", group = "8. Valuation")
+vixIN  = input.symbol("NSE:INDIAVIX", "Fear gauge — India", group = "8. Valuation")
+vixPick = chartMkt == 2 ? vixIN : vixUS
+[vixV, vixAv] = request.security(vixPick, "D", [close, ta.sma(close, 20)], ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
+peOn   = input.bool(true, "Valuation row for this chart's symbol", tooltip = "P/E needs a financial request per symbol and Pine allows 40 requests in total. The scan already spends 28, so the twenty list rows cannot each carry one.", group = "8. Valuation")
+epsTTM = request.financial(syminfo.tickerid, "EARNINGS_PER_SHARE_BASIC", "TTM", ignore_invalid_symbol = true)
+peV    = not na(epsTTM) and epsTTM > 0 ? close / epsTTM : na
+
+ftdPct = input.float(1.25, "A follow-through day needs the index up this much (%)", minval = 0.3, maxval = 5.0, step = 0.05, group = "7. Market direction")
+ftdDay = input.int(4, "...on day 4 of the rally attempt or later", minval = 2, maxval = 15, group = "7. Market direction")
+ftdOn  = input.bool(true, "Hold new buys until the market confirms", tooltip = "O'Neil's M. Three stocks in four follow the index, so a buy signal in a market that has not confirmed is a buy signal with the odds against it.", group = "7. Market direction")
+
+// O'Neil's rally-attempt count, run on the index's own bars.
+// Day 1 is the first up close after a low. The low of that day is the line in
+// the sand: undercut it and the count starts again from nothing. From day 4 a
+// big gain on heavier volume than the day before is the follow-through.
+f_bench() =>
+    var float _attLo = na
+    var int   _att = 0
+    var int   _ftdAgo = -1
+    var bool  _recl = false
+    _d50 = ta.sma(close, 50)
+    _corr = not na(_d50) and close < _d50
+    if not _corr
+        _att := 0
+        _attLo := na
+    else if _att == 0
+        // still falling: follow the low down and wait for the first up close
+        _attLo := na(_attLo) ? low : math.min(_attLo, low)
+        if close > close[1]
+            _att := 1
+            _attLo := low
+    else if low < _attLo
+        _att := 0
+        _attLo := low
+        _ftdAgo := -1
+    else
+        _att := _att + 1
+    _pct = close[1] > 0 ? (close - close[1]) / close[1] * 100 : 0.0
+    _ftd = _att >= ftdDay and _pct >= ftdPct and volume > volume[1]
+    if _ftd
+        _ftdAgo := 0
+        _recl := false
+    else if _ftdAgo >= 0
+        _ftdAgo := _ftdAgo + 1
+    // A follow-through has to take the index back over its 50-day to mean
+    // anything, and losing it again ends the uptrend it confirmed.
+    if _ftdAgo >= 0 and not na(_d50) and close > _d50
+        _recl := true
+    if _ftdAgo >= 0 and _recl and not na(_d50) and close < _d50
+        _ftdAgo := -1
+        _recl := false
+    [close, close[rsLen], _att, _ftdAgo, _pct, _d50, _attLo, _recl ? 1 : 0]
+
+[bNow, bOld, bAtt, bFtd, bPct, bD50, bAtLo, bRecl] = request.security(benchPick, "D", f_bench(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+mktConf = not na(bFtd) and bFtd >= 0
+mktAtt  = not na(bAtt) and bAtt >= 1 and not mktConf
+mktDft  = not mktConf and not mktAtt and not na(bD50) and not na(bNow) and bNow >= bD50
+mktUnd  = not na(bD50) and not na(bNow) and bNow < bD50
+
+// Relative strength is measured on weekly bars against the same benchmark.
+[bwNow, bwOld] = request.security(benchPick, "W", [close, close[rsLen]], ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
+// ═══════════════════════════════════════════════════════════════
+// THE STAGE ENGINE
+// ═══════════════════════════════════════════════════════════════
+// Runs inside each symbol's own weekly context, so close, high, low and volume
+// belong to that symbol. Returns, in order:
+//  0 stage (0 = too new)      1 slope %          2 slope % ten weeks earlier
+//  3 30W average              4 10W average      5 close        6 close 26w ago
+//  7 volume vs 10W average    8 dip 0/1          9 breakout 0/1 10 base high
+// 11 swing structure          12 % of last rise given back
+// 13 TOP price  14 TOP time  15 TOP live 0/1
+// 16 BOTTOM price 17 time    18 live 0/1
+// 19-22 the last two confirmed bottoms (price, time) for the channel
+// 23 channel width above the lower rail
+// 24 bottom radar score (0-22)   25 which clues are on (bit mask)   26 the older top
+f_core() =>
+    // 1. the Weinstein line and how it slopes
+    _m30  = ta.sma(close, maLen)
+    _m10  = ta.sma(close, 10)
+    _r1   = _m30[slopeW]
+    _r2   = _m30[slopeW * 2]
+    _slp  = na(_r1) or _r1 <= 0 ? na : (_m30 - _r1) / _r1 * 100
+    _slp0 = na(_r1) or na(_r2) or _r2 <= 0 ? na : (_r1 - _r2) / _r2 * 100
+    _up   = not na(_slp) and _slp > flatPct
+    _dn   = not na(_slp) and _slp < -flatPct
+    var int _lastDir = 0
+    if _up
+        _lastDir := 1
+    else if _dn
+        _lastDir := -1
+
+    // 2. the stage
+    var int _ps = 0
+    _upCut = _ps == 3 ? 1.0 : 1 - tolPct / 100
+    _deepCut = _ps == 4 ? 1 - deepPct / 200 : 1 - deepPct / 100
+    _stage = na(_slp) ? 0 : _up ? (close < _m30 * _deepCut ? 4 : close >= _m30 * _upCut ? 2 : 3) : _dn ? (close > _m30 * (1 + tolPct / 100) and not na(_slp0) and _slp0 > -flatPct ? 3 : 4) : (_lastDir > 0 ? 3 : 1)
+    _ps := _stage
+
+    // 3. triggers: a light pullback to the 10-week, or a breakout from a base
+    _va   = ta.sma(volume, 10)
+    _vx   = na(_va) or _va <= 0 ? na : volume / _va
+    _dip  = _stage == 2 and not na(_m10) and low <= _m10 * (1 + dipNear / 100) and (na(_vx) or _vx <= dipVol)
+    _bHi  = ta.highest(high, brkN)[1]
+    _bLo  = ta.lowest(low, brkN)[1]
+    _base = not na(_bLo) and _bLo > 0 and (_bHi - _bLo) / _bLo * 100 <= baseW
+    _brk  = (_stage == 1 or _stage == 2) and _base and close > _bHi and not na(_vx) and _vx >= brkVol and close > close[1]
+
+    // 4. major swings: confirmed only after a reversal of _thr percent
+    _atr  = ta.atr(14)
+    _atrP = close > 0 ? _atr / close * 100 : na
+    _thr  = math.max(swPct, nz(_atrP) * swAtr)
+    _hi52 = ta.highest(high, 52)
+    _lo52 = ta.lowest(low, 52)
+    var int   _dir = 1
+    var float _hx  = na
+    var int   _hxT = na
+    var float _lx  = na
+    var int   _lxT = na
+    var float _T1  = na
+    var int   _T1t = na
+    var float _T0  = na
+    var int   _T0t = na
+    var float _B1  = na
+    var int   _B1t = na
+    var float _B0  = na
+    var int   _B0t = na
+    if na(_hx)
+        _hx := high
+        _hxT := time
+        _lx := low
+        _lxT := time
+    if _dir == 1
+        if high >= _hx
+            _hx := high
+            _hxT := time
+        else if low <= _hx * (1 - _thr / 100)
+            _T0 := _T1
+            _T0t := _T1t
+            _T1 := _hx
+            _T1t := _hxT
+            _dir := -1
+            _lx := low
+            _lxT := time
+    else
+        if low <= _lx
+            _lx := low
+            _lxT := time
+        else if high >= _lx * (1 + _thr / 100)
+            _B0 := _B1
+            _B0t := _B1t
+            _B1 := _lx
+            _B1t := _lxT
+            _dir := 1
+            _hx := high
+            _hxT := time
+
+    // 5. swing structure from those same swings (the live extreme counts)
+    _lastTop = _dir == 1 ? _hx : _T1
+    _prevTop = _dir == 1 ? _T1 : _T0
+    _lastBot = _dir == -1 ? _lx : _B1
+    _prevBot = _dir == -1 ? _B1 : _B0
+    _hhS = not na(_lastTop) and not na(_prevTop) and _lastTop > _prevTop
+    _lhS = not na(_lastTop) and not na(_prevTop) and _lastTop < _prevTop
+    _hlS = not na(_lastBot) and not na(_prevBot) and _lastBot > _prevBot
+    _llS = not na(_lastBot) and not na(_prevBot) and _lastBot < _prevBot
+    _ret = _dir == -1 and not na(_T1) and not na(_B1) and _T1 > _B1 ? (_T1 - close) / (_T1 - _B1) * 100 : 0.0
+    _sw  = _hhS and _hlS ? (_ret >= retr ? -1 : 2) : _lhS and _llS ? -2 : 0
+
+    // 6. the top and the bottom that matter for THIS stage
+    _downPh  = _stage == 1 or _stage == 4
+    _topLive = _dir == 1 and (na(_T1) or _hx >= _T1)
+    _botLive = _dir == -1 and (_downPh or na(_B1) or _lx < _B1)
+    _top  = _topLive ? _hx : na(_T1) ? _hi52 : _T1
+    _topT = _topLive ? _hxT : na(_T1) ? time : _T1t
+    _bot  = _botLive ? _lx : na(_B1) ? _lo52 : _B1
+    _botT = _botLive ? _lxT : na(_B1) ? time : _B1t
+
+    // 7. channel: lower rail through the last two bottoms, parallel upper rail
+    //    through the highest top above it
+    float _chD = na
+    if not na(_B0) and not na(_B1) and not na(_B0t) and not na(_B1t) and _B1t > _B0t
+        _chM = (_B1 - _B0) / (_B1t - _B0t)
+        _d0 = na(_T0) ? 0.0 : _T0 - (_B0 + _chM * (_T0t - _B0t))
+        _d1 = na(_T1) ? 0.0 : _T1 - (_B0 + _chM * (_T1t - _B0t))
+        _dl = _dir == 1 ? _hx - (_B0 + _chM * (_hxT - _B0t)) : 0.0
+        _dm = math.max(_d0, _d1, _dl)
+        _chD := _dm > 0 ? _dm : na
+
+    // 8. BOTTOM RADAR: eleven independent clues that a decline is ending.
+    //    It only scores inside a bottoming zone: 20%+ under the 2-year high and a
+    //    fresh low within the last 8 weeks.
+    _rRsi   = ta.rsi(close, 14)
+    _rLo8   = ta.lowest(low, 8)
+    _rLo26  = ta.lowest(low, 26)
+    _rHi104 = ta.highest(high, 104)
+    _rDd    = _rHi104 > 0 ? (close / _rHi104 - 1) * 100 : na
+    _rZone  = not na(_rDd) and _rDd <= -20 and _rLo8 <= _lo52 * 1.05
+    [_rMl, _rMs, _rMh] = ta.macd(close, 12, 26, 9)
+    _rRsiLo = ta.lowest(_rRsi, 8)
+    _rPo    = ta.lowest(low, 18)[8]
+    _rRo    = ta.lowest(_rRsi, 18)[8]
+    _rMhLo  = ta.lowest(_rMh, 8)
+    _rMhOld = ta.lowest(_rMh, 18)[8]
+    _rRng   = high - low
+    _rWick  = _rRng > 0 ? (math.min(open, close) - low) / _rRng : 0.0
+    _rPos   = _rRng > 0 ? (close - low) / _rRng : 0.0
+    _rHam   = _rWick >= 0.5 and _rPos >= 0.6
+    _rEng   = close > open and close[1] < open[1] and close >= open[1] and open <= close[1]
+    _rKey   = low < low[1] and close > (high[1] + low[1]) / 2 and close > open
+    _rStar  = close[2] < open[2] and math.abs(close[1] - open[1]) <= 0.3 * (high[1] - low[1]) and close > open and close > (open[2] + close[2]) / 2
+    _rPier  = close[1] < open[1] and close > open and open <= close[1] and close > (open[1] + close[1]) / 2 and close < open[1]
+    _rDrag  = _rRng > 0 and math.abs(close - open) <= 0.15 * _rRng and _rWick >= 0.6
+    _rCdl   = _rHam or _rEng or _rKey or _rStar or _rPier or _rDrag
+    _rDoji  = _rRng > 0 and math.abs(close - open) <= 0.1 * _rRng
+    _rBbB   = ta.sma(close, 20)
+    _rBbD   = close - (_rBbB - 2 * ta.stdev(close, 20))
+    _rSk    = ta.sma(ta.stoch(_rRsi, _rRsi, _rRsi, 14), 3)
+    _rSd    = ta.sma(_rSk, 3)
+    _rSx    = ta.crossover(_rSk, _rSd) and _rSk < 50 ? 1 : 0
+    _rUpV   = math.sum(close > close[1] ? volume : 0.0, 8)
+    _rDnV   = math.sum(close < close[1] ? volume : 0.0, 8)
+    _c1  = _rZone and ta.highest(nz(_vx), 6) >= 2.0 and _rLo8 <= _rLo26 * 1.03
+    _c2  = _rZone and _rRsiLo <= 32 and _rRsi > _rRsiLo + 5
+    _c3  = _rZone and not na(_rPo) and _rLo8 <= _rPo * 1.02 and ((not na(_rRo) and _rRo < 40 and _rRsiLo > _rRo + 2) or (not na(_rMhOld) and _rMhOld < 0 and _rMhLo > _rMhOld))
+    _c4  = _rZone and (_rCdl or _rCdl[1])
+    _c5  = _rZone and ta.lowest(_rBbD, 4) < 0 and _rBbD > 0
+    _c6  = _rZone and ta.lowest(_rSk, 6) < 20 and ta.highest(_rSx, 3) == 1
+    _c7  = _rZone and close > _m10 and _m10 > _m10[1]
+    _c8  = _rZone and not na(_slp) and not na(_slp0) and _slp > _slp0 and (_m30 - _m30[3]) > (_m30[3] - _m30[6])
+    _c9  = _rZone and _rDnV > 0 and _rUpV >= 1.2 * _rDnV
+    _c10 = _rZone and (_rDd <= -35 or close < _m30 * 0.75)
+    _c11 = _rZone and ta.lowest(low, 3) > _rLo8 and close > _rLo8 * 1.05
+    [_rDip, _rDim, _rAdx] = ta.dmi(14, 14)
+    _rObv   = ta.obv
+    _c12 = _rZone and not na(_rAdx) and _rAdx > 25 and _rAdx < _rAdx[1] and _rAdx[1] < _rAdx[2] and _rDim < _rDim[2]
+    _c13 = _rZone and _rLo8 <= _rPo * 1.02 and ta.lowest(_rObv, 8) > ta.lowest(_rObv, 18)[8]
+    _rPrev = ta.lowest(low, 20)[3]
+    _rOld  = ta.lowest(low, 22)[4]
+    _c14 = _rZone and ta.lowest(low, 3) < _rPrev and close > _rPrev
+    _c15 = _rZone and ta.sma(volume, 3) < 0.75 * ta.sma(volume, 20) and close < _rLo8 * 1.10
+    _c16 = _rZone and ta.lowest(low, 4) >= _rOld * 0.99 and ta.lowest(low, 4) <= _rOld * 1.04 and _rOld <= _rLo26 * 1.001
+    _rE9   = ta.ema(close, 9)
+    _rE21  = ta.ema(close, 21)
+    _rXu   = ta.crossover(_rE9, _rE21) ? 1 : 0
+    _rPvL  = ta.pivotlow(low, 2, 2)
+    _rPvH  = ta.pivothigh(high, 2, 2)
+    _rPL1  = ta.valuewhen(not na(_rPvL), low[2], 0)
+    _rPL0  = ta.valuewhen(not na(_rPvL), low[2], 1)
+    _rPH1  = ta.valuewhen(not na(_rPvH), high[2], 0)
+    _rPH0  = ta.valuewhen(not na(_rPvH), high[2], 1)
+    _rIH1  = ta.valuewhen(not na(_rPvH), bar_index - 2, 0)
+    _rIH0  = ta.valuewhen(not na(_rPvH), bar_index - 2, 1)
+    _rTl   = not na(_rPH0) and _rPH1 < _rPH0 and _rIH1 > _rIH0 ? _rPH1 + (_rPH1 - _rPH0) / (_rIH1 - _rIH0) * (bar_index - _rIH1) : na
+    _c17 = _rZone and (_rDoji or _rDoji[1]) and _rLo8 <= _rLo26 * 1.03
+    _c18 = _rZone and close > _rE9 and _rE9 > _rE9[1]
+    _c19 = _rZone and ta.highest(_rXu, 4) == 1
+    _c20 = _rZone and not na(_rPL0) and _rPL1 > _rPL0
+    _c21 = _rZone and not na(_rPH1) and close > _rPH1 and ta.lowest(close, 4) < _rPH1
+    _c22 = _rZone and not na(_rTl) and close > _rTl and ta.lowest(close - _rTl, 4) < 0
+    _rScore = (_c1 ? 1 : 0) + (_c2 ? 1 : 0) + (_c3 ? 1 : 0) + (_c4 ? 1 : 0) + (_c5 ? 1 : 0) + (_c6 ? 1 : 0) + (_c7 ? 1 : 0) + (_c8 ? 1 : 0) + (_c9 ? 1 : 0) + (_c10 ? 1 : 0) + (_c11 ? 1 : 0) + (_c12 ? 1 : 0) + (_c13 ? 1 : 0) + (_c14 ? 1 : 0) + (_c15 ? 1 : 0) + (_c16 ? 1 : 0) + (_c17 ? 1 : 0) + (_c18 ? 1 : 0) + (_c19 ? 1 : 0) + (_c20 ? 1 : 0) + (_c21 ? 1 : 0) + (_c22 ? 1 : 0)
+    _rBits  = (_c1 ? 1 : 0) + (_c2 ? 2 : 0) + (_c3 ? 4 : 0) + (_c4 ? 8 : 0) + (_c5 ? 16 : 0) + (_c6 ? 32 : 0) + (_c7 ? 64 : 0) + (_c8 ? 128 : 0) + (_c9 ? 256 : 0) + (_c10 ? 512 : 0) + (_c11 ? 1024 : 0) + (_c12 ? 2048 : 0) + (_c13 ? 4096 : 0) + (_c14 ? 8192 : 0) + (_c15 ? 16384 : 0) + (_c16 ? 32768 : 0) + (_c17 ? 65536 : 0) + (_c18 ? 131072 : 0) + (_c19 ? 262144 : 0) + (_c20 ? 524288 : 0) + (_c21 ? 1048576 : 0) + (_c22 ? 2097152 : 0)
+
+    [_stage, _slp, _slp0, _m30, _m10, close, close[rsLen], _vx, _dip ? 1 : 0, _brk ? 1 : 0, _base ? _bHi : na, _sw, _ret, _top, _topT, _topLive ? 1 : 0, _bot, _botT, _botLive ? 1 : 0, _B0, _B0t, _B1, _B1t, _chD, _rScore, _rBits, _T0]
+
+// The watchlist only needs the stage and the trigger, from the very same code.
+f_list() =>
+    [_s, _sl, _sl0, _a, _b, _c, _d, _vx, _dp, _bk, _bh, _sw, _rt, _tp, _tpT, _tpL, _bt, _btT, _btL, _b0, _b0t, _b1, _b1t, _chd, _rsc, _rbt, _t0x] = f_core()
+    [_s, _dp, _bk, _c, _d]
+
+var array<string> rSym  = array.new<string>()
+var array<int>    rStg  = array.new<int>()
+var array<int>    rVer  = array.new<int>()
+var array<string> rKind = array.new<string>()
+var array<int>    rMiss = array.new<int>(1, 0)
+
+// 3 buy, 2 hold (Stage 2, no entry yet), 1 watch (Stage 1 or too new), 0 no (Stage 3 or 4)
+f_verdict(int _st, int _dp, int _bk, bool _rs) =>
+    _entry = _bk == 1 or _dp == 1
+    _st == 0 ? 1 : _st == 2 and _entry and _rs ? 3 : _st == 1 and _bk == 1 and _rs ? 3 : _st == 2 ? 2 : _st == 1 ? 1 : 0
+
+f_pushL(string _sym, int _st, int _dp, int _bk, float _px, float _og) =>
+    if barstate.islast and na(_px)
+        array.set(rMiss, 0, array.get(rMiss, 0) + 1)
+    if barstate.islast and not na(_px) and f_base(_sym) != chartBase
+        _rs = na(_og) or _og <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : _px / _og > bwNow / bwOld
+        array.push(rSym, f_label(_sym))
+        array.push(rStg, nz(_st))
+        array.push(rVer, f_verdict(nz(_st), nz(_dp), nz(_bk), _rs))
+        array.push(rKind, nz(_bk) == 1 ? (nz(_st) == 1 ? "1→2" : "brk") : "dip")
+
+f_stName(int _s) =>
+    _s == 1 ? "BASING" : _s == 2 ? "ADVANCING" : _s == 3 ? "TOPPING" : _s == 4 ? "DECLINING" : "TOO NEW"
+
+f_stAct(int _s) =>
+    _s == 1 ? "WATCH" : _s == 2 ? "BUY" : _s == 3 ? "PROTECT" : _s == 4 ? "AVOID" : "-"
+
+f_stCol(int _s) =>
+    _s == 1 ? #455a64 : _s == 2 ? #1b5e20 : _s == 3 ? #f9a825 : _s == 4 ? #b71c1c : #37474f
+
+f_bit(float _b, int _i) =>
+    na(_b) ? false : math.floor(_b / math.pow(2, _i)) % 2 == 1
+
+f_addLv(array<float> _a, array<string> _n, array<float> _w, float _v, string _t, float _wt, float _px, float _ex) =>
+    if not na(_v) and _v < _px * 0.995 and _v > _px * 0.25 and (na(_ex) or math.abs(_v / _ex - 1) > 0.015)
+        bool _dup = false
+        if array.size(_a) > 0
+            for _q = 0 to array.size(_a) - 1
+                if math.abs(array.get(_a, _q) / _v - 1) < 0.01
+                    _dup := true
+        if not _dup
+            array.push(_a, _v)
+            array.push(_n, _t)
+            array.push(_w, _wt)
+
+f_p(float _x) =>
+    na(_x) ? "–" : str.tostring(_x, format.mintick)
+
+f_pc(float _x) =>
+    na(_x) ? "–" : (_x >= 0 ? "+" : "") + str.tostring(_x, "#.#") + "%"
+
+w200on  = input.bool(true, "200-week average line", group = "5. Lines")
+w200col = input.color(color.black, "200-week colour", group = "5. Lines")
+d200on  = input.bool(true, "200-day average line", group = "5. Lines")
+d200col = input.color(#1565c0, "200-day colour", group = "5. Lines")
+d50on   = input.bool(false, "50-day average line", group = "5. Lines")
+d50col  = input.color(#ef6c00, "50-day colour", group = "5. Lines")
+m30on   = input.bool(true, "30-week average (the stage line)", tooltip = "Coloured by its slope: green rising, amber flat, red falling.", group = "5. Lines")
+tintOn  = input.bool(true, "Tint the chart background by stage", tooltip = "Grey = Stage 1, green = 2, amber = 3, red = 4.", group = "5. Lines")
+mkOn    = input.bool(true, "Mark each stage change (S1, S2, S3, S4)", group = "5. Lines")
+supOn   = input.bool(false, "Reference lows (1, 2 and 5-year)", tooltip = "Off by default: the major bottom line already marks the low that matters, and two bottom lines a few percent apart is what made the levels disagree. Turn it on if you also want the plain 1, 2 and 5-year lows.", group = "5. Lines")
+supCol  = input.color(#00897b, "Reference-low colour", group = "5. Lines")
+supMax  = input.float(40.0, "Only draw reference lows within this % of price", minval = 5.0, maxval = 90.0, step = 5.0, group = "5. Lines")
+tbOn    = input.bool(true, "Major top and bottom lines", group = "B. Top & bottom")
+chOn    = input.bool(true, "Channel through the major swings", tooltip = "Lower rail through the last two confirmed bottoms, upper rail parallel through the highest top above it. Same idea as the multi-year channel on the DXY idea chart.", group = "B. Top & bottom")
+tpCol   = input.color(#d50000, "Top colour", group = "B. Top & bottom")
+btCol   = input.color(#00a152, "Bottom colour", group = "B. Top & bottom")
+chCol   = input.color(#7e57c2, "Channel colour", group = "B. Top & bottom")
+
+// ═══════════════════════════════════════════════════════════════
+// SNAPSHOT INPUTS
+// ═══════════════════════════════════════════════════════════════
+snapOn   = input.bool(true, "Show the LINES and PATTERNS rows", group = "9. Snapshot")
+patLook  = input.int(20, "Breakout / breakdown lookback (daily bars)", minval = 5, maxval = 100, group = "9. Snapshot")
+
+// Weekly extras for the chart's symbol: the 200-week average, the 1/2/5-year
+// lows, weekly RSI and weekly MACD.
+f_wk() =>
+    _w200 = ta.sma(close, 200)
+    _l1   = ta.lowest(low, 52)
+    _l2   = ta.lowest(low, 104)
+    _l3   = ta.lowest(low, 260)
+    _rsiW = ta.rsi(close, 14)
+    [_ml, _sl, _hs] = ta.macd(close, 12, 26, 9)
+    _e21  = ta.ema(close, 21)
+    _plw  = fixnan(ta.pivotlow(low, 3, 2))
+    _rsiWL = ta.lowest(_rsiW, 4)
+    [_w200, _l1, _l2, _l3, _rsiW, _hs, _e21, _plw, _rsiWL]
+
+[w200, sup1, sup2, sup3, wRsi, wHist, e21W, lastHL, wRsiLo] = request.security(syminfo.tickerid, "W", f_wk(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+plot(w200on and not na(w200) ? w200 : na, "200-week average", color = w200col, linewidth = 2)
+
+// Daily data for the chart's symbol, whatever timeframe the chart is on:
+// RSI, the 50 and 200-day, MACD, and six candlestick patterns.
+//  1 bullish engulfing   2 hammer         3 morning star
+// -1 bearish engulfing  -2 shooting star -3 evening star
+f_dc() =>
+    _d20  = ta.sma(close, 20)
+    _d50  = ta.sma(close, 50)
+    _d200 = ta.sma(close, 200)
+    _rsiD = ta.rsi(close, 14)
+    [_ml, _sl, _hs] = ta.macd(close, 12, 26, 9)
+    _body  = math.abs(close - open)
+    _body1 = math.abs(close[1] - open[1])
+    _body2 = math.abs(close[2] - open[2])
+    _rng   = high - low
+    _lw    = math.min(open, close) - low
+    _uw    = high - math.max(open, close)
+    _bEng  = close[1] < open[1] and close > open and close >= open[1] and open <= close[1] and _body > _body1
+    _sEng  = close[1] > open[1] and close < open and open >= close[1] and close <= open[1] and _body > _body1
+    _ham   = _rng > 0 and _body > 0 and _lw >= 2 * _body and _uw <= 0.5 * _body and not na(_d20) and close < _d20
+    _star  = _rng > 0 and _body > 0 and _uw >= 2 * _body and _lw <= 0.5 * _body and not na(_d20) and close > _d20
+    _mStar = close[2] < open[2] and _body1 < 0.5 * _body2 and close > open and close > (open[2] + close[2]) / 2
+    _eStar = close[2] > open[2] and _body1 < 0.5 * _body2 and close < open and close < (open[2] + close[2]) / 2
+    _dojiB = _rng > 0 and _body <= 0.1 * _rng
+    _drag  = _dojiB and _lw >= 0.6 * _rng and not na(_d20) and close < _d20
+    _grav  = _dojiB and _uw >= 0.6 * _rng and not na(_d20) and close > _d20
+    _pier  = close[1] < open[1] and close > open and open <= close[1] and close > (open[1] + close[1]) / 2 and close < open[1]
+    _dark  = close[1] > open[1] and close < open and open >= close[1] and close < (open[1] + close[1]) / 2 and close > open[1]
+    _tws   = close > open and close[1] > open[1] and close[2] > open[2] and close > close[1] and close[1] > close[2] and open > open[1] and open[1] > open[2]
+    _tbc   = close < open and close[1] < open[1] and close[2] < open[2] and close < close[1] and close[1] < close[2] and open < open[1] and open[1] < open[2]
+    _p     = _bEng ? 1 : _ham ? 2 : _mStar ? 3 : _tws ? 5 : _pier ? 4 : _drag ? 6 : _sEng ? -1 : _star ? -2 : _eStar ? -3 : _tbc ? -5 : _dark ? -4 : _grav ? -6 : 0
+    _brk   = close > ta.highest(high, patLook)[1] ? 1 : close < ta.lowest(low, patLook)[1] ? -1 : 0
+    _rsiDL = ta.lowest(_rsiD, 4)
+    [_rsiD, _d50, _d200, _hs, _p, nz(_p[1]), nz(_p[2]), _brk, close, _rsiDL]
+
+[dRsi, dD50, dD200, dHist, dP0, dP1, dP2, dBrk, dClose, dRsiLo] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
+// Monthly context, the same idea as the monthly MACD on the DXY idea chart.
+f_mo() =>
+    [_ml, _sl, _hs] = ta.macd(close, 12, 26, 9)
+    _m10 = ta.sma(close, 10)
+    _x = ta.crossover(_ml, _sl)
+    var int _since = 999
+    _since := _x ? 0 : math.min(_since + 1, 999)
+    [_hs, close, _m10, _since]
+
+[mHist, mClose, mM10, mSince] = request.security(syminfo.tickerid, "M", f_mo(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
+lvlOn  = input.bool(true, "Key price levels", group = "6. Levels & targets")
+pvN    = input.int(5, "Pivot strength — bars either side of a turn", minval = 2, maxval = 60, group = "6. Levels & targets")
+lvlMax = input.int(4, "Levels to draw ON EACH SIDE of price", minval = 1, maxval = 10, group = "6. Levels & targets")
+lvlSep = input.float(1.5, "Levels closer than this % are the same level", minval = 0.1, maxval = 10.0, step = 0.1, group = "6. Levels & targets")
+lvlAtr = input.float(1.0, "...or this many ATRs apart, whichever is wider", minval = 0.0, maxval = 5.0, step = 0.1, tooltip = "A fixed percentage packs four levels onto one shelf on a volatile name and spreads them too far on a quiet one. One ATR is roughly a day's range, so levels inside it are the same shelf.", group = "6. Levels & targets")
+resCol = input.color(#c62828, "Level above price", group = "6. Levels & targets")
+supCol2 = input.color(#2e7d32, "Level below price", group = "6. Levels & targets")
+trOn   = input.bool(true, "Trendlines through the last two turns", tooltip = "One line through the last two pivot highs and one through the last two pivot lows. Converging lines are a wedge; the break of one is the signal.", group = "6. Levels & targets")
+trExt  = input.int(40, "Project trendlines this many bars forward", minval = 0, maxval = 300, tooltip = "A line through two turns close together has a brutal slope. Extended forever it leaves the chart and says nothing, so the projection is capped both by this many bars and by the point where it has travelled 40% of price.", group = "6. Levels & targets")
+trHiC  = input.color(#c62828, "Trendline through highs", group = "6. Levels & targets")
+trLoC  = input.color(#2e7d32, "Trendline through lows", group = "6. Levels & targets")
+boxOn  = input.bool(true, "Consolidation ranges", group = "6. Levels & targets")
+rngN   = input.int(20, "Bars that make a range", minval = 5, maxval = 120, group = "6. Levels & targets")
+rngW   = input.float(25.0, "A range is no wider than this %", minval = 2.0, maxval = 40.0, step = 0.5, group = "6. Levels & targets")
+boxCol = input.color(#1565c0, "Range fill", group = "6. Levels & targets")
+
+// Turning points, kept as they confirm. A level is only a level because price
+// turned there, so the pivots are the levels and the levels are the targets.
+var array<float> pvs = array.new<float>()
+_ph = ta.pivothigh(pvN, pvN)
+_pl = ta.pivotlow(pvN, pvN)
+if not na(_ph)
+    array.push(pvs, _ph)
+if not na(_pl)
+    array.push(pvs, _pl)
+if array.size(pvs) > 250
+    array.shift(pvs)
+
+atrV = ta.atr(14)
+var float thA = na
+var float thB = na
+var int   txA = na
+var int   txB = na
+var float tlA = na
+var float tlB = na
+var int   lxA = na
+var int   lxB = na
+if not na(_ph)
+    thB := thA
+    txB := txA
+    thA := _ph
+    txA := bar_index - pvN
+if not na(_pl)
+    tlB := tlA
+    lxB := lxA
+    tlA := _pl
+    lxA := bar_index - pvN
+
+var line trH = na
+var line trL = na
+
+rgH = ta.highest(high, rngN)
+rgL = ta.lowest(low, rngN)
+rgH2 = ta.highest(high, rngN * 2)
+rgL2 = ta.lowest(low, rngN * 2)
+
+var array<line>  lvLn = array.new<line>()
+var array<label> lvLb = array.new<label>()
+var array<box>   lvBx = array.new<box>()
+var array<float> lvOut = array.new<float>()
+
+var line  supL1 = na
+var line  supL2 = na
+var line  supL3 = na
+var label supB1 = na
+var label supB2 = na
+var label supB3 = na
+
+
+[stgMe, slpMe, slp0Me, m30Me, m10Me, pxMe, ogMe, vxMe, dpMe, bkMe, bhMe, swMe, retMe, topMe, topTMe, topLMe, botMe, botTMe, botLMe, b0Me, b0tMe, b1Me, b1tMe, chdMe, rScMe, rBitsMe, t0Me] = request.security(syminfo.tickerid, "W", f_core(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
+stgN   = nz(stgMe)
+stgChg = stgN > 0 and stgN != nz(stgN[1])
+
+// Daily, weekly and monthly verdicts. Weekly now tests the same 30-week line the stage uses.
+dAvail = not na(dClose) and not na(dD50)
+dScore = (dAvail and dClose > dD50 ? 1 : 0) + (not na(dD200) and dClose > dD200 ? 1 : 0) + (not na(dD200) and dD50 > dD200 ? 1 : 0) + (not na(dHist) and dHist > 0 ? 1 : 0) + (not na(dRsi) and dRsi > 50 ? 1 : 0)
+int dVerd = not dAvail ? na : dScore >= 4 ? 1 : dScore <= 1 ? -1 : 0
+wAvail = not na(pxMe) and not na(m30Me)
+wScore = (wAvail and pxMe > m30Me ? 1 : 0) + (wAvail and not na(m10Me) and m10Me > m30Me ? 1 : 0) + (not na(wHist) and wHist > 0 ? 1 : 0) + (not na(wRsi) and wRsi > 50 ? 1 : 0)
+int wVerd = not wAvail ? na : wScore >= 3 ? 1 : wScore <= 1 ? -1 : 0
+mAvail = not na(mHist) and not na(mM10) and not na(mClose)
+int mVerd = not mAvail ? na : mHist > 0 and mClose > mM10 ? 1 : mHist < 0 and mClose < mM10 ? -1 : 0
+
+// The stage line, coloured by its slope, and the stage written on the chart itself.
+m30Col = slpMe > flatPct ? color.new(#2e7d32, 0) : slpMe < -flatPct ? color.new(#c62828, 0) : color.new(#f9a825, 0)
+plot(m30on and not na(m30Me) ? m30Me : na, "30-week average (stage line)", color = m30Col, linewidth = 3)
+plot(d200on and not na(dD200) ? dD200 : na, "200-day average", color = d200col, linewidth = 2)
+plot(d50on and not na(dD50) ? dD50 : na, "50-day average", color = d50col, linewidth = 1)
+
+bgcolor(tintOn and stgN == 1 ? color.new(#607d8b, 93) : tintOn and stgN == 2 ? color.new(#2e7d32, 93) : tintOn and stgN == 3 ? color.new(#f9a825, 90) : tintOn and stgN == 4 ? color.new(#c62828, 93) : na, title = "Stage tint")
+rdrCond = radarOn and nz(rScMe) >= radarMin and (f_bit(rBitsMe, 6) or f_bit(rBitsMe, 7) or f_bit(rBitsMe, 10) or f_bit(rBitsMe, 19) or f_bit(rBitsMe, 20) or f_bit(rBitsMe, 21))
+var float mkLow = na
+bool rdrCross = false
+if rdrCond and not na(botMe) and (na(mkLow) or botMe < mkLow * 0.97 or botMe > mkLow * 1.3)
+    rdrCross := true
+    mkLow := botMe
+plotshape(radarMk and rdrCross, title = "Bottom radar entry (once per low)", style = shape.labelup, location = location.belowbar, color = color.new(#00838f, 0), textcolor = color.white, text = "BTM", size = size.small)
+plotshape(mkOn and stgChg and stgN == 1, title = "Stage 1 begins", style = shape.labelup, location = location.belowbar, color = color.new(#455a64, 0), textcolor = color.white, text = "S1", size = size.tiny)
+plotshape(mkOn and stgChg and stgN == 2, title = "Stage 2 begins", style = shape.labelup, location = location.belowbar, color = color.new(#1b5e20, 0), textcolor = color.white, text = "S2", size = size.tiny)
+plotshape(mkOn and stgChg and stgN == 3, title = "Stage 3 begins", style = shape.labeldown, location = location.abovebar, color = color.new(#f9a825, 0), textcolor = color.black, text = "S3", size = size.tiny)
+plotshape(mkOn and stgChg and stgN == 4, title = "Stage 4 begins", style = shape.labeldown, location = location.abovebar, color = color.new(#b71c1c, 0), textcolor = color.white, text = "S4", size = size.tiny)
+
+var line  tpLn = na
+var label tpMk = na
+var label tpLb = na
+var line  btLn = na
+var label btMk = na
+var label btLb = na
+var line  chLo = na
+var line  chUp = na
+
+// Optional 1, 2 and 5-year lows, drawn only if asked for.
+if barstate.islast
+    line.delete(supL1)
+    line.delete(supL2)
+    line.delete(supL3)
+    label.delete(supB1)
+    label.delete(supB2)
+    label.delete(supB3)
+    _s1 = sup1
+    _near1 = not na(_s1) and close > 0 and (close - _s1) / close * 100 <= supMax
+    _near2 = not na(sup2) and close > 0 and (close - sup2) / close * 100 <= supMax
+    _near3 = not na(sup3) and close > 0 and (close - sup3) / close * 100 <= supMax
+    _same2 = not na(_s1) and not na(sup2) and _s1 > 0 and math.abs(sup2 - _s1) / _s1 <= 0.005
+    _same3 = not na(_s1) and not na(sup3) and _s1 > 0 and math.abs(sup3 - _s1) / _s1 <= 0.005
+    _age1 = _same3 ? "5-yr low" : _same2 ? "2-yr low" : "1-yr low"
+    _ok1 = supOn and _near1 and _s1 < close
+    _ok2 = supOn and _near2 and sup2 < close and (na(_s1) or math.abs(sup2 - _s1) / _s1 > 0.005)
+    _ok3 = supOn and _near3 and sup3 < close and (na(sup2) or math.abs(sup3 - sup2) / sup2 > 0.005) and (na(_s1) or math.abs(sup3 - _s1) / _s1 > 0.005)
+    if _ok1
+        supL1 := line.new(bar_index - 2, _s1, bar_index, _s1, extend = extend.both, color = supCol, width = 2, style = line.style_dashed)
+        supB1 := label.new(bar_index, _s1, _age1 + "  " + str.tostring(_s1, format.mintick), style = label.style_label_left, color = supCol, textcolor = color.white, size = size.small)
+    if _ok2
+        supL2 := line.new(bar_index - 2, sup2, bar_index, sup2, extend = extend.both, color = color.new(supCol, 35), width = 1, style = line.style_dashed)
+        supB2 := label.new(bar_index, sup2, "2-yr low  " + str.tostring(sup2, format.mintick), style = label.style_label_left, color = color.new(supCol, 35), textcolor = color.white, size = size.small)
+    if _ok3
+        supL3 := line.new(bar_index - 2, sup3, bar_index, sup3, extend = extend.both, color = color.new(supCol, 55), width = 1, style = line.style_dotted)
+        supB3 := label.new(bar_index, sup3, "5-yr low  " + str.tostring(sup3, format.mintick), style = label.style_label_left, color = color.new(supCol, 55), textcolor = color.white, size = size.small)
+
+// The major top and bottom, with their exact prices and months, plus the channel.
+if barstate.islast
+    line.delete(tpLn)
+    label.delete(tpMk)
+    label.delete(tpLb)
+    line.delete(btLn)
+    label.delete(btMk)
+    label.delete(btLb)
+    line.delete(chLo)
+    line.delete(chUp)
+    if tbOn and not na(topMe) and not na(topTMe)
+        _tpTxt = "TOP " + str.tostring(topMe, format.mintick) + (topLMe == 1 ? " · live" : " · confirmed") + " · " + str.format_time(topTMe, "MMM yy")
+        tpLn := line.new(topTMe, topMe, time, topMe, xloc = xloc.bar_time, extend = extend.right, color = tpCol, width = 2, style = line.style_solid)
+        tpMk := label.new(topTMe, topMe, "▼", xloc = xloc.bar_time, style = label.style_label_down, color = tpCol, textcolor = color.white, size = size.tiny)
+        tpLb := label.new(time, topMe, _tpTxt, xloc = xloc.bar_time, style = label.style_label_left, color = tpCol, textcolor = color.white, size = size.small)
+    if tbOn and not na(botMe) and not na(botTMe)
+        _btTxt = "BOTTOM " + str.tostring(botMe, format.mintick) + (botLMe == 1 ? " · live low" : " · confirmed") + " · " + str.format_time(botTMe, "MMM yy") + (radarOn and nz(rScMe) >= 3 ? " · radar " + str.tostring(nz(rScMe)) + "/22" : "")
+        btLn := line.new(botTMe, botMe, time, botMe, xloc = xloc.bar_time, extend = extend.right, color = btCol, width = 2, style = line.style_solid)
+        btMk := label.new(botTMe, botMe, "▲", xloc = xloc.bar_time, style = label.style_label_up, color = btCol, textcolor = color.white, size = size.tiny)
+        btLb := label.new(time, botMe, _btTxt, xloc = xloc.bar_time, style = label.style_label_left, color = btCol, textcolor = color.white, size = size.small)
+    if chOn and not na(b0Me) and not na(b1Me) and not na(b0tMe) and not na(b1tMe) and not na(chdMe)
+        chLo := line.new(b0tMe, b0Me, b1tMe, b1Me, xloc = xloc.bar_time, extend = extend.right, color = chCol, width = 2, style = line.style_dashed)
+        chUp := line.new(b0tMe, b0Me + chdMe, b1tMe, b1Me + chdMe, xloc = xloc.bar_time, extend = extend.right, color = chCol, width = 2, style = line.style_dashed)
+
+[st01, dp01, bk01, px01, og01] = request.security(sym01, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym01, st01, dp01, bk01, px01, og01)
+[st02, dp02, bk02, px02, og02] = request.security(sym02, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym02, st02, dp02, bk02, px02, og02)
+[st03, dp03, bk03, px03, og03] = request.security(sym03, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym03, st03, dp03, bk03, px03, og03)
+[st04, dp04, bk04, px04, og04] = request.security(sym04, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym04, st04, dp04, bk04, px04, og04)
+[st05, dp05, bk05, px05, og05] = request.security(sym05, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym05, st05, dp05, bk05, px05, og05)
+[st06, dp06, bk06, px06, og06] = request.security(sym06, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym06, st06, dp06, bk06, px06, og06)
+[st07, dp07, bk07, px07, og07] = request.security(sym07, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym07, st07, dp07, bk07, px07, og07)
+[st08, dp08, bk08, px08, og08] = request.security(sym08, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym08, st08, dp08, bk08, px08, og08)
+[st09, dp09, bk09, px09, og09] = request.security(sym09, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym09, st09, dp09, bk09, px09, og09)
+[st10, dp10, bk10, px10, og10] = request.security(sym10, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym10, st10, dp10, bk10, px10, og10)
+[st11, dp11, bk11, px11, og11] = request.security(sym11, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym11, st11, dp11, bk11, px11, og11)
+[st12, dp12, bk12, px12, og12] = request.security(sym12, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym12, st12, dp12, bk12, px12, og12)
+[st13, dp13, bk13, px13, og13] = request.security(sym13, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym13, st13, dp13, bk13, px13, og13)
+[st14, dp14, bk14, px14, og14] = request.security(sym14, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym14, st14, dp14, bk14, px14, og14)
+[st15, dp15, bk15, px15, og15] = request.security(sym15, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym15, st15, dp15, bk15, px15, og15)
+[st16, dp16, bk16, px16, og16] = request.security(sym16, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym16, st16, dp16, bk16, px16, og16)
+[st17, dp17, bk17, px17, og17] = request.security(sym17, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym17, st17, dp17, bk17, px17, og17)
+[st18, dp18, bk18, px18, og18] = request.security(sym18, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym18, st18, dp18, bk18, px18, og18)
+[st19, dp19, bk19, px19, og19] = request.security(sym19, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym19, st19, dp19, bk19, px19, og19)
+[st20, dp20, bk20, px20, og20] = request.security(sym20, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym20, st20, dp20, bk20, px20, og20)
+
+// ═══════════════════════════════════════════════════════════════
+// RECESSION INDICATOR (US macro data from FRED)
+// ═══════════════════════════════════════════════════════════════
+recOn     = input.bool(true, "Show the RECESSION row", tooltip = "US macro data from FRED, whatever market the chart belongs to. It is information only and does not change any stage, verdict or buy signal.", group = "10. Recession")
+sahmAmb   = input.float(0.30, "Sahm rule: amber from", step = 0.05, group = "10. Recession")
+sahmRed   = input.float(0.50, "Sahm rule: red from", step = 0.05, tooltip = "0.50 is the official Sahm recession trigger.", group = "10. Recession")
+clmAmb    = input.float(10.0, "Jobless claims: amber at this % over the 52-week low", step = 1.0, group = "10. Recession")
+clmRed    = input.float(20.0, "Jobless claims: red at this % over the 52-week low", step = 1.0, group = "10. Recession")
+ycAmb     = input.float(0.10, "Yield curve 10y-2y: amber under", step = 0.05, group = "10. Recession")
+ycRed     = input.float(0.00, "Yield curve 10y-2y: red under", step = 0.05, tooltip = "Under zero the curve is inverted.", group = "10. Recession")
+hyAmb     = input.float(4.50, "HY credit spread: amber from", step = 0.1, group = "10. Recession")
+hyRed     = input.float(6.00, "HY credit spread: red from", step = 0.1, group = "10. Recession")
+hyAmbChg  = input.float(0.50, "HY credit spread: amber if it widens this much in a month", step = 0.05, group = "10. Recession")
+hyRedChg  = input.float(1.00, "HY credit spread: red if it widens this much in a month", step = 0.05, group = "10. Recession")
+aiCapex   = input.string("Rising", "AI capex (set by hand)", options = ["Rising", "Flat", "Falling"], tooltip = "There is no data feed for this. Update it after the big cloud companies report. Rising = green, flat = amber, falling = red.", group = "10. Recession")
+
+// One value, one comparison value and the date of the data. An object rather
+// than a tuple, so these requests add nothing to the script's tuple count.
+type recPt
+    float v
+    float a
+    int   t
+
+f_recNow() =>
+    recPt.new(close, close[1], time)
+
+f_recClaims() =>
+    _avg = ta.sma(close, 4)
+    _low = ta.lowest(_avg, 52)
+    recPt.new(_avg, _low, time)
+
+f_recMonth() =>
+    recPt.new(close, close[21], time)
+
+recSahm = request.security("FRED:SAHMREALTIME", "M", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+recUr   = request.security("FRED:UNRATE", "M", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+recIcsa = request.security("FRED:ICSA", "W", f_recClaims(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+recCcsa = request.security("FRED:CCSA", "W", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+recYc   = request.security("FRED:T10Y2Y", "D", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+recHy   = request.security("FRED:BAMLH0A0HYM2", "D", f_recMonth(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
+f_recV(recPt _p) =>
+    float _x = na
+    if not na(_p)
+        _x := _p.v
+    _x
+
+f_recA(recPt _p) =>
+    float _x = na
+    if not na(_p)
+        _x := _p.a
+    _x
+
+f_recD(recPt _p, string _fmt) =>
+    string _x = "no data"
+    if not na(_p)
+        if not na(_p.v) and not na(_p.t)
+            _x := str.format_time(_p.t, _fmt, "UTC")
+    _x
+
+// 0 green, 1 amber, 2 red, -1 no data
+f_recW(int _s) =>
+    _s == 0 ? "🟢 GREEN" : _s == 1 ? "🟡 AMBER" : _s == 2 ? "🔴 RED" : "⚪ N/A"
+
+f_recSg(float _x, string _f) =>
+    na(_x) ? "–" : (_x >= 0 ? "+" : "") + str.tostring(_x, _f)
+
+// ═══════════════════════════════════════════════════════════════
+// THE PANEL — six rows, two columns
+// ═══════════════════════════════════════════════════════════════
+//  1 STAGE     the stage, the action, the evidence and what to do next
+//  2 VERDICT   buy / hold / watch / protect / avoid, RSI, VIX, P/E, Daily / Weekly / Monthly
+//  3 MARKET    GO / WAIT / CASH, stage counts for the list, who reads BUY
+//  4 LINES     price against the 30W, 200W, 200D and 50D
+//  5 PATTERNS  candle, breakout, swing structure
+//  6 TOP / BOTTOM and the next level each way
+//  7 WHEN TO BUY: the stage-by-stage entry plan with trigger, stop and reward
+//  8 RECESSION: Sahm rule, jobless claims, yield curve, HY spread, AI capex, summary
+pPos = sPos == "Top Left" ? position.top_left : sPos == "Bottom Right" ? position.bottom_right : sPos == "Bottom Left" ? position.bottom_left : sPos == "Middle Right" ? position.middle_right : position.top_right
+pSz  = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.normal : size.small
+pBig = sSize == "Tiny" ? size.small : sSize == "Normal" ? size.large : size.normal
+
+var box flBx = na
+var table sc = table.new(pPos, 2, 8, border_width = 1)
+
+f_cell(int _c, int _r, string _s, color _bg, color _tx) =>
+    table.cell(sc, _c, _r, _s, text_color = _tx, bgcolor = _bg, text_halign = text.align_left, text_size = pSz)
+
+f_cellB(int _c, int _r, string _s, color _bg, color _tx) =>
+    table.cell(sc, _c, _r, _s, text_color = _tx, bgcolor = _bg, text_halign = text.align_left, text_size = pBig)
+
+var array<string> rdrNm = array.from("Capit", "RSI", "Diverg", "Candle", "BB", "Stoch", "10W", "Slope", "Accum", "Stretch", "Base", "ADX", "OBV", "Spring", "DryUp", "Retest", "Doji", "9EMA", "9x21", "HiLow", "BOS", "TrendBrk")
+
+f_pat(int _c) =>
+    _c == 1 ? "Bullish engulfing" : _c == 2 ? "Hammer" : _c == 3 ? "Morning star" : _c == -1 ? "Bearish engulfing" : _c == -2 ? "Shooting star" : _c == -3 ? "Evening star" : _c == 4 ? "Piercing line" : _c == -4 ? "Dark cloud cover" : _c == 5 ? "Three white soldiers" : _c == -5 ? "Three black crows" : _c == 6 ? "Dragonfly doji" : _c == -6 ? "Gravestone doji" : ""
+
+f_tick(bool _a, float _x) =>
+    na(_x) ? "–" : _a ? "✔" : "✘"
+
+f_vw(int _v) =>
+    na(_v) ? "n/a" : _v == 1 ? "✅ BULLISH" : _v == -1 ? "⛔ BEARISH" : "◷ MIXED"
+
+if barstate.islast
+    for _i = 0 to (array.size(lvLn) > 0 ? array.size(lvLn) - 1 : 0)
+        if array.size(lvLn) > 0
+            line.delete(array.get(lvLn, _i))
+    for _i = 0 to (array.size(lvLb) > 0 ? array.size(lvLb) - 1 : 0)
+        if array.size(lvLb) > 0
+            label.delete(array.get(lvLb, _i))
+    for _i = 0 to (array.size(lvBx) > 0 ? array.size(lvBx) - 1 : 0)
+        if array.size(lvBx) > 0
+            box.delete(array.get(lvBx, _i))
+    array.clear(lvLn)
+    array.clear(lvLb)
+    array.clear(lvBx)
+    array.clear(lvOut)
+    line.delete(trH)
+    line.delete(trL)
+    if trOn and not na(thA) and not na(thB) and txA - txB >= pvN
+        _sH = (thA - thB) / (txA - txB)
+        _nH = _sH == 0 or close <= 0 ? trExt : math.min(trExt, int(math.abs(close * 0.4 / _sH)))
+        trH := line.new(txB, thB, txA + _nH, thA + _sH * _nH, color = trHiC, width = 2)
+    if trOn and not na(tlA) and not na(tlB) and lxA - lxB >= pvN
+        _sL = (tlA - tlB) / (lxA - lxB)
+        _nL = _sL == 0 or close <= 0 ? trExt : math.min(trExt, int(math.abs(close * 0.4 / _sL)))
+        trL := line.new(lxB, tlB, lxA + _nL, tlA + _sL * _nL, color = trLoC, width = 2)
+
+    // Nearest turning points first, so the levels drawn are the ones price has
+    // to deal with next, not the loudest ones on the chart.
+    _sepPct = math.max(lvlSep, na(atrV) or close <= 0 ? 0.0 : atrV / close * 100 * lvlAtr)
+    _np = array.size(pvs)
+    _seen = array.new<bool>(math.max(_np, 1), false)
+    for _side = 0 to 1
+        array.fill(_seen, false)
+        _got = 0
+        for _k = 0 to (_np > 0 ? _np - 1 : 0)
+            if _np > 0 and _got < lvlMax
+                _pick = -1
+                _near = 1.0e12
+                for _i = 0 to _np - 1
+                    _c0 = array.get(pvs, _i)
+                    _fits = _side == 0 ? _c0 > close : _c0 < close
+                    if not array.get(_seen, _i) and _fits
+                        _d = math.abs(_c0 - close)
+                        if _d < _near
+                            _near := _d
+                            _pick := _i
+                if _pick >= 0
+                    array.set(_seen, _pick, true)
+                    _lv = array.get(pvs, _pick)
+                    _dup = false
+                    for _j = 0 to (array.size(lvOut) > 0 ? array.size(lvOut) - 1 : 0)
+                        if array.size(lvOut) > 0 and _lv > 0 and math.abs(array.get(lvOut, _j) - _lv) / _lv * 100 < _sepPct
+                            _dup := true
+                    if not _dup and _lv > 0
+                        array.push(lvOut, _lv)
+                        _got := _got + 1
+                        if lvlOn
+                            _c = _lv > close ? resCol : supCol2
+                            array.push(lvLn, line.new(bar_index - 2, _lv, bar_index, _lv, extend = extend.both, color = color.new(_c, 40), width = 1, style = line.style_solid))
+                            array.push(lvLb, label.new(bar_index, _lv, str.tostring(_lv, format.mintick), style = label.style_label_left, color = color.new(_c, 20), textcolor = color.white, size = size.tiny))
+
+    // The stretches where price went nowhere. A breakout only means something
+    // against one of these, which is why they are worth shading.
+    if boxOn
+        _found = 0
+        _skip = 0
+        for _i = 0 to 299
+            if _skip > 0
+                _skip := _skip - 1
+            else if _found < 3
+                _h2 = rgH2[_i]
+                _l2 = rgL2[_i]
+                _wide = not na(_l2) and _l2 > 0 and not na(_h2) and (_h2 - _l2) / _l2 * 100 <= rngW
+                _bh = _wide ? _h2 : rgH[_i]
+                _bl = _wide ? _l2 : rgL[_i]
+                _len = _wide ? rngN * 2 : rngN
+                if not na(_bl) and _bl > 0 and not na(_bh) and (_bh - _bl) / _bl * 100 <= rngW
+                    array.push(lvBx, box.new(bar_index - _i - _len + 1, _bh, bar_index - _i, _bl, border_color = color.new(boxCol, 35), bgcolor = color.new(boxCol, 85)))
+                    _found := _found + 1
+                    _skip := _len
+
+    table.clear(sc, 0, 0, 1, 5)
+    _gB = color.new(#1b5e20, 0)
+    _rB = color.new(#b71c1c, 0)
+    _aB = color.new(#f9a825, 0)
+    _nB = color.new(#37474f, 0)
+    _n = array.size(rSym)
+    _c1 = 0
+    _c2 = 0
+    _c3 = 0
+    _c4 = 0
+    _cB = 0
+    _cH = 0
+    _cW = 0
+    _buyNames = ""
+    _buyShown = 0
+    for _i = 0 to (_n > 0 ? _n - 1 : 0)
+        if _n > 0
+            _sg = array.get(rStg, _i)
+            _vv = array.get(rVer, _i)
+            _c1 := _sg == 1 ? _c1 + 1 : _c1
+            _c2 := _sg == 2 ? _c2 + 1 : _c2
+            _c3 := _sg == 3 ? _c3 + 1 : _c3
+            _c4 := _sg == 4 ? _c4 + 1 : _c4
+            _cB := _vv == 3 ? _cB + 1 : _cB
+            _cH := _vv == 2 ? _cH + 1 : _cH
+            _cW := _vv == 1 ? _cW + 1 : _cW
+            if _vv == 3 and _buyShown < 5
+                _buyNames := _buyNames + (_buyNames == "" ? "" : " · ") + array.get(rSym, _i) + "·" + array.get(rKind, _i)
+                _buyShown := _buyShown + 1
+    _mName = chartMkt == 2 ? "INDIA" : chartMkt == 3 ? "CRYPTO" : "US"
+
+    // this chart's numbers
+    _stg  = stgN
+    _rsOK = na(ogMe) or ogMe <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : pxMe / ogMe > bwNow / bwOld
+    _rsD  = na(ogMe) or ogMe <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? na : (pxMe / ogMe - bwNow / bwOld) * 100
+    _vMe  = f_verdict(_stg, nz(dpMe), nz(bkMe), _rsOK)
+    _stBg = f_stCol(_stg)
+    _stTx = _stg == 3 ? color.black : color.white
+
+    // bottom radar numbers, used by the verdict row and the buy row
+    _rdr   = nz(rScMe)
+    _rdrZ  = radarOn and (_stg == 1 or _stg == 3 or _stg == 4) and not na(botMe) and botMe > 0 and botMe < close
+    _bnc   = _rdrZ ? (close / botMe - 1) * 100 : na
+    _confOn = f_bit(rBitsMe, 6) or f_bit(rBitsMe, 7) or f_bit(rBitsMe, 10) or f_bit(rBitsMe, 19) or f_bit(rBitsMe, 20) or f_bit(rBitsMe, 21)
+    _early = _rdrZ and _rdr >= radarMin and _confOn and _bnc <= radarLate
+
+    // likely floor: the zone where the most support levels below price agree
+    array<float>  _fLv = array.new<float>()
+    array<string> _fLn = array.new<string>()
+    array<float>  _fLw = array.new<float>()
+    _liveDn = botLMe == 1 and (_stg == 1 or _stg == 4) and not na(botMe)
+    float _exL = na
+    _pxF = _liveDn ? botMe * 0.985 : close
+    _fbOk = not na(b1Me) and not na(topMe) and b1Me < topMe
+    if _fbOk
+        f_addLv(_fLv, _fLn, _fLw, topMe - 0.5 * (topMe - b1Me), "Fib 50", 2.0, _pxF, _exL)
+        f_addLv(_fLv, _fLn, _fLw, topMe - 0.618 * (topMe - b1Me), "Fib 61.8", 3.0, _pxF, _exL)
+        f_addLv(_fLv, _fLn, _fLw, topMe - 0.786 * (topMe - b1Me), "Fib 78.6", 2.0, _pxF, _exL)
+    f_addLv(_fLv, _fLn, _fLw, w200, "200W MA", 3.0, _pxF, _exL)
+    f_addLv(_fLv, _fLn, _fLw, b1Me, "prior low", 2.0, _pxF, _exL)
+    f_addLv(_fLv, _fLn, _fLw, b0Me, "older low", 1.5, _pxF, _exL)
+    if not na(b0Me) and not na(b1Me) and not na(b0tMe) and not na(b1tMe) and b1tMe > b0tMe
+        f_addLv(_fLv, _fLn, _fLw, b1Me + (b1Me - b0Me) / (b1tMe - b0tMe) * (time - b1tMe), "channel", 2.0, _pxF, _exL)
+    f_addLv(_fLv, _fLn, _fLw, sup1, "52w low", 1.0, _pxF, _exL)
+    f_addLv(_fLv, _fLn, _fLw, sup2, "104w low", 1.5, _pxF, _exL)
+    f_addLv(_fLv, _fLn, _fLw, sup3, "260w low", 2.0, _pxF, _exL)
+    f_addLv(_fLv, _fLn, _fLw, m30Me * 0.70, "30W-30%", 1.0, _pxF, _exL)
+    if not na(topMe) and not na(b1Me) and not na(t0Me) and t0Me > b1Me and b1Me > 0
+        f_addLv(_fLv, _fLn, _fLw, topMe * (b1Me / t0Me), "equal-% drop", 2.0, _pxF, _exL)
+    int    _bestN  = 0
+    float  _bestLo = na
+    float  _bestHi = na
+    float  _bestW  = 0.0
+    string _bestTx = ""
+    if array.size(_fLv) > 0
+        for _i = 0 to array.size(_fLv) - 1
+            _cv = array.get(_fLv, _i)
+            _cn = 0
+            _cw = 0.0
+            _cl = _cv
+            _ch = _cv
+            _ct = ""
+            for _j = 0 to array.size(_fLv) - 1
+                _ov = array.get(_fLv, _j)
+                if math.abs(_ov / _cv - 1) <= 0.05
+                    _cn += 1
+                    _cw += array.get(_fLw, _j)
+                    _cl := math.min(_cl, _ov)
+                    _ch := math.max(_ch, _ov)
+                    if _cn <= 3
+                        _ct += (_ct == "" ? "" : " + ") + array.get(_fLn, _j)
+            if _cw > _bestW or (_cw == _bestW and _cv > nz(_bestHi))
+                _bestN := _cn
+                _bestW := _cw
+                _bestLo := _cl
+                _bestHi := _ch
+                _bestTx := _ct
+    if _bestN == 1
+        _bestLo := _bestLo * 0.97
+        _bestHi := _bestHi * 1.03
+    _flShow = floorOn and radarOn and (_stg == 1 or _stg == 3 or _stg == 4) and _bestN >= 1
+    _flLead = _liveDn ? "◎ IF IT BREAKS: " : _bestN >= 2 ? "◎ LIKELY FLOOR " : "◎ FLOOR AROUND "
+    _flTx = not _flShow ? "" : _flLead + f_p(_bestLo) + " – " + f_p(_bestHi) + " (" + (_bestN >= 2 ? str.tostring(_bestN) + " levels: " : "") + _bestTx + (_bestN >= 2 ? ")" : " only)")
+    _cfTx = _rdr >= radarStrong and _confOn ? "HIGH confidence" : _rdr >= radarMin and _confOn ? "GOOD confidence" : _rdr >= 3 ? "MEDIUM, not confirmed" : "LOW, still falling"
+    _holdTx = not (_liveDn and radarOn) ? "" : "◎ HOLDING: live low " + f_p(botMe) + " (" + f_pc((close / botMe - 1) * 100) + " off) · radar " + str.tostring(_rdr) + "/22 · " + _cfTx
+    box.delete(flBx)
+    if _flShow
+        flBx := box.new(bar_index + 1, _bestHi, bar_index + 2, _bestLo, border_color = color.new(floorCol, 0), border_width = 2, bgcolor = color.new(floorCol, 70), extend = extend.right)
+    _eStop = _rdrZ ? botMe * 0.99 : na
+    _eRisk = _rdrZ ? (_eStop / close - 1) * 100 : na
+    _eTgt  = not na(m30Me) and m30Me > close ? (m30Me / close - 1) * 100 : na
+    _eRR   = na(_eRisk) or na(_eTgt) or _eRisk >= 0 ? na : _eTgt / math.abs(_eRisk)
+
+    // ROW 1 — STAGE
+    _slpWord = na(slpMe) ? "n/a" : slpMe > flatPct ? "rising ▲" : slpMe < -flatPct ? "falling ▼" : "flat ▬"
+    _vsMa = na(m30Me) or m30Me <= 0 ? na : (pxMe / m30Me - 1) * 100
+    _maLine = "30W MA " + f_p(m30Me) + " " + _slpWord + " " + f_pc(slpMe) + "/" + str.tostring(slopeW) + "w · price " + f_pc(_vsMa)
+    _swShort = swMe == 2 ? "HH+HL ✔" : swMe == -2 ? "LH+LL ✘" : swMe == -1 ? "HH+HL failing ✘" : "mixed"
+    _volTxt = na(vxMe) ? "vol n/a" : "vol " + str.tostring(vxMe, "#.#") + "×"
+    _rsTxt = na(_rsD) ? "RS n/a" : "RS " + f_pc(_rsD) + (_rsD > 0 ? " ✔" : " ✘")
+    _bhS = na(bhMe) ? "" : f_p(bhMe)
+    _g1 = _stg == 0 ? "Needs " + str.tostring(maLen + slopeW) + " weekly bars before it can be staged"
+          : _stg == 1 ? (na(bhMe) ? "Needs a flat 30W MA, then a base and a breakout" : "Buy only a close over " + _bhS + " on volume, MA turning up")
+          : _stg == 2 ? "Breakout over " + (na(bhMe) ? "the base high" : _bhS) + " on volume, or dip to 10W " + f_p(m10Me)
+          : _stg == 3 ? "Trail stops, take partial profits, no new buys"
+          : "Stay out until the 30W MA flattens, then base + breakout"
+    _g2 = _stg == 1 ? "Stage 2 starts when the MA slope passes +" + str.tostring(flatPct, "#.#") + "%"
+          : _stg == 2 ? "Stop: weekly close under the 30W MA " + f_p(m30Me)
+          : _stg == 3 ? (close < m30Me ? "Price is already under the 30W MA " + f_p(m30Me) + " - Stage 4 once that line turns down" : "Stage 4 if price loses the 30W MA " + f_p(m30Me))
+          : _stg == 4 ? "Reclaim line: 30W MA " + f_p(m30Me)
+          : ""
+    _imp  = not na(slpMe) and not na(slp0Me) and slpMe > slp0Me
+    _note = _stg == 4 and _imp and pxMe > m30Me ? "Early Stage 1 sign: over the 30W MA, slope improving"
+          : _stg == 4 and _imp ? "Slope improving: " + f_pc(slpMe) + " vs " + f_pc(slp0Me) + " before"
+          : _stg == 1 and pxMe > m30Me and slpMe > 0 ? "Turning up: price over a MA that has started rising"
+          : _stg == 2 and not na(slp0Me) and slp0Me > flatPct and slpMe < slp0Me * 0.5 ? "MA slope fading: " + f_pc(slpMe) + " vs " + f_pc(slp0Me) + ", watch for Stage 3"
+          : ""
+    _r1 = f_stName(_stg) + "  →  " + f_stAct(_stg) + "\n" + _maLine + "\nSwings " + _swShort + " · " + _volTxt + " · " + _rsTxt + "\n" + _g1 + (_g2 == "" ? "" : "\n" + _g2) + (_note == "" ? "" : "\n◆ " + _note)
+    f_cellB(0, 0, "STAGE " + (_stg == 0 ? "–" : str.tostring(_stg)) + "\n" + syminfo.ticker, _stBg, _stTx)
+    f_cell(1, 0, _r1, _stBg, _stTx)
+
+    // ROW 2 — VERDICT, RSI, VIX, P/E, Daily / Weekly / Monthly
+    _vWord = _early and _vMe < 3 ? "◔ EARLY ENTRY" : _vMe == 3 ? "✅ BUY NOW" : _vMe == 2 ? "► HOLD" : _vMe == 1 ? "👁 WATCH" : _stg == 3 ? "⚠ PROTECT" : "⛔ AVOID"
+    _vBg = _early and _vMe < 3 ? color.new(#00838f, 0) : _vMe == 3 ? color.new(#00e676, 0) : _vMe == 2 ? _gB : _vMe == 1 ? _nB : _stg == 3 ? _aB : _rB
+    _vTx = not (_early and _vMe < 3) and (_vMe == 3 or (_vMe == 0 and _stg == 3)) ? color.black : color.white
+    _need = _stg == 0 ? "too new to stage"
+          : _early and _vMe < 3 ? "bottom radar " + str.tostring(_rdr) + "/22, stop under " + f_p(_eStop)
+          : _vMe == 3 ? (nz(bkMe) == 1 ? "breakout over " + f_p(bhMe) : "pullback to 10W " + f_p(m10Me)) + ", RS gaining"
+          : _stg == 2 and (nz(bkMe) == 1 or nz(dpMe) == 1) and not _rsOK ? "entry is there, RS must turn up first"
+          : _stg == 2 ? "wait for a dip to 10W " + f_p(m10Me) + (na(bhMe) ? "" : " or a close over " + f_p(bhMe))
+          : _stg == 1 ? "needs a base breakout" + (na(bhMe) ? "" : " over " + f_p(bhMe)) + " with RS"
+          : _stg == 3 ? "no new buys, protect gains"
+          : "no buys in Stage 4"
+    _mkWarn = ftdOn and not mktConf and _vMe == 3 ? "  ⚠ market unconfirmed" : ""
+    _rsiZ = na(dRsi) ? "" : dRsi >= 70 ? " overbought" : dRsi <= 30 ? " oversold" : dRsi >= 55 ? " strong" : dRsi <= 45 ? " weak" : " neutral"
+    _dLoTx = not na(dRsi) and not na(dRsiLo) and dRsi - dRsiLo >= 2 ? " (4d low " + str.tostring(dRsiLo, "#") + ")" : ""
+    _wLoTx = not na(wRsi) and not na(wRsiLo) and wRsi - wRsiLo >= 2 ? " (4w low " + str.tostring(wRsiLo, "#") + ")" : ""
+    _rsiTxt = "RSI D " + (na(dRsi) ? "–" : str.tostring(dRsi, "#")) + _dLoTx + " · W " + (na(wRsi) ? "–" : str.tostring(wRsi, "#")) + _wLoTx + _rsiZ
+    _vixTxt = not vixOn ? "" : na(vixV) ? "VIX n/a" : f_label(vixPick) + " " + str.tostring(vixV, "#.#") + (na(vixAv) ? "" : vixV > vixAv ? " ▲ " : " ▼ ") + (vixV >= 40 ? "PANIC" : vixV >= 28 ? "FEAR" : vixV >= 20 ? "NERVOUS" : vixV >= 14 ? "NORMAL" : "COMPLACENT")
+    _peTxt = not peOn ? "" : na(epsTTM) ? "P/E n/a" : epsTTM <= 0 ? "P/E loss-making (EPS " + str.tostring(epsTTM, "#.##") + ")" : "P/E " + str.tostring(peV, "#.#") + " (EPS " + str.tostring(epsTTM, "#.##") + ")"
+    _vpLine = _vixTxt + (_vixTxt != "" and _peTxt != "" ? " · " : "") + _peTxt
+    _mCross = not na(mSince) and mSince <= 6 ? " · MACD crossed up " + (mSince == 0 ? "this month" : str.tostring(mSince) + "mo ago") : ""
+    _r2 = _vWord + " — " + _need + _mkWarn + "\n" + _rsiTxt + (_vpLine == "" ? "" : "\n" + _vpLine) + "\nDaily " + f_vw(dVerd) + " · Weekly " + f_vw(wVerd) + "\nMonthly " + f_vw(mVerd) + _mCross
+    f_cell(0, 1, "◆ " + syminfo.ticker + "\nVERDICT", _vBg, _vTx)
+    f_cell(1, 1, _r2, _vBg, _vTx)
+
+    // ROW 3 — MARKET and the list
+    _mBg = mktConf ? color.new(#00e676, 0) : mktAtt or mktDft ? _aB : _rB
+    _mTx = mktConf or mktAtt or mktDft ? color.black : color.white
+    _mWord = mktConf ? "✅ GO" : mktAtt or mktDft ? "◷ WAIT" : "⛔ CASH"
+    _mShort = mktConf ? "Confirmed uptrend, follow-through " + str.tostring(bFtd) + " bars ago" : mktDft ? "No follow-through day yet" : mktAtt ? "Rally attempt, day " + str.tostring(bAtt) + " (follow-through from day " + str.tostring(ftdDay) + ")" : "Correction, no rally yet"
+    _mNote = not mktUnd ? "" : mktConf and bRecl == 0 ? " · index not back over its 50D" : " · index under its 50D"
+    _r3 = _mWord + " — " + _mShort + _mNote + "\nStages  S1 " + str.tostring(_c1) + " · S2 " + str.tostring(_c2) + " · S3 " + str.tostring(_c3) + " · S4 " + str.tostring(_c4) + "  (of " + str.tostring(_n) + ")\n✅ " + str.tostring(_cB) + " buy · ► " + str.tostring(_cH) + " hold · 👁 " + str.tostring(_cW) + " watch" + (_buyNames == "" ? "" : "\nBUY: " + _buyNames + (_cB > _buyShown ? " +" + str.tostring(_cB - _buyShown) : "")) + (array.get(rMiss, 0) > 0 ? "\n⚠ " + str.tostring(array.get(rMiss, 0)) + " symbol(s) not resolving" : "")
+    f_cell(0, 2, "★ MARKET\n" + f_label(benchPick) + " · " + _mName, _mBg, _mTx)
+    f_cell(1, 2, _r3, _mBg, _mTx)
+
+    if snapOn
+        // ROW 4 — LINES
+        _qA30   = not na(m30Me) and not na(dClose) and dClose > m30Me
+        _qA200w = not na(w200) and not na(dClose) and dClose > w200
+        _qA200d = not na(dD200) and not na(dClose) and dClose > dD200
+        _qA50d  = not na(dD50) and not na(dClose) and dClose > dD50
+        _qAvl   = (na(m30Me) ? 0 : 1) + (na(w200) ? 0 : 1) + (na(dD200) ? 0 : 1) + (na(dD50) ? 0 : 1)
+        _qAbv   = (_qA30 ? 1 : 0) + (_qA200w ? 1 : 0) + (_qA200d ? 1 : 0) + (_qA50d ? 1 : 0)
+        _qLnV   = _qAvl == 0 ? 0 : _qAbv == _qAvl ? 1 : _qAbv == 0 ? -1 : 0
+        _qCross = na(dD50) or na(dD200) ? "" : dD50 > dD200 ? "\n50D over 200D" : "\n50D under 200D"
+        _lnWord = _qAvl == 0 ? "n/a" : _qLnV == 1 ? "✅ BULLISH" : _qLnV == -1 ? "⛔ BEARISH" : "◷ MIXED"
+        _lnBg = _qAvl == 0 ? _nB : _qLnV == 1 ? _gB : _qLnV == -1 ? _rB : _aB
+        _lnTx = _lnBg == _aB ? color.black : color.white
+        f_cell(0, 3, "LINES", _lnBg, _lnTx)
+        f_cell(1, 3, _lnWord + "\n30W " + f_tick(_qA30, m30Me) + "  200W " + f_tick(_qA200w, w200) + "  200D " + f_tick(_qA200d, dD200) + "  50D " + f_tick(_qA50d, dD50) + _qCross, _lnBg, _lnTx)
+
+        // ROW 5 — PATTERNS (the swings are the very ones the stage row quotes)
+        _qPc  = not na(dP0) and dP0 != 0 ? dP0 : nz(dP1) != 0 ? nz(dP1) : nz(dP2)
+        _qAge = not na(dP0) and dP0 != 0 ? "today" : nz(dP1) != 0 ? "1d ago" : "2d ago"
+        _qCs  = _qPc > 0 ? 1 : _qPc < 0 ? -1 : 0
+        _qBk  = na(dBrk) ? 0 : dBrk
+        _qSt  = swMe == 2 ? 1 : swMe < 0 ? -1 : 0
+        _qPs  = _qCs + _qBk + _qSt
+        _pt1 = _qPc != 0 ? f_pat(_qPc) + " (" + _qAge + ")" : "no candle pattern"
+        _pt2 = _qBk == 1 ? str.tostring(patLook) + "d breakout" : _qBk == -1 ? str.tostring(patLook) + "d breakdown" : "no breakout"
+        _pt3 = "Swings " + (swMe == 2 ? "HH+HL ✔" : swMe == -2 ? "LH+LL ✘" : swMe == -1 ? "HH+HL failing, " + str.tostring(retMe, "#") + "% of the rise given back ✘" : "mixed")
+        _pWord = _qPs >= 1 ? "✅ BULLISH" : _qPs <= -1 ? "⛔ BEARISH" : "◷ NEUTRAL"
+        _pBg = _qPs >= 1 ? _gB : _qPs <= -1 ? _rB : _aB
+        _pTx = _pBg == _aB ? color.black : color.white
+        f_cell(0, 4, "PATTERNS", _pBg, _pTx)
+        f_cell(1, 4, _pWord + "\n" + _pt1 + "\n" + _pt2 + "\n" + _pt3, _pBg, _pTx)
+
+    // ROW 6 — TOP, BOTTOM and the next level each way
+    float _up1 = na
+    float _up2 = na
+    float _dn1 = na
+    float _dn2 = na
+    _nl = array.size(lvOut)
+    for _i = 0 to (_nl > 0 ? _nl - 1 : 0)
+        if _nl > 0
+            _lv = array.get(lvOut, _i)
+            if _lv > close
+                if na(_up1) or _lv < _up1
+                    _up2 := _up1
+                    _up1 := _lv
+                else if na(_up2) or _lv < _up2
+                    _up2 := _lv
+            if _lv < close
+                if na(_dn1) or _lv > _dn1
+                    _dn2 := _dn1
+                    _dn1 := _lv
+                else if na(_dn2) or _lv > _dn2
+                    _dn2 := _lv
+    // Past the last level drawn, the major top / bottom is what is left.
+    _upFb = not na(topMe) and topMe > close * 1.005 and (na(_up1) or math.abs(topMe - _up1) / _up1 * 100 > 1.0)
+    _dnFb = not na(botMe) and botMe < close * 0.995 and (na(_dn1) or math.abs(botMe - _dn1) / _dn1 * 100 > 1.0)
+    _upT = na(_up2) and _upFb ? topMe : _up2
+    _dnT = na(_dn2) and _dnFb ? botMe : _dn2
+    if close > 0
+        _pct1 = na(_up1) ? "" : " (" + f_pc((_up1 / close - 1) * 100) + ")"
+        _pct2 = na(_upT) ? "" : " (" + f_pc((_upT / close - 1) * 100) + ")"
+        _pct3 = na(_dn1) ? "" : " (" + f_pc((_dn1 / close - 1) * 100) + ")"
+        _pct4 = na(_dnT) ? "" : " (" + f_pc((_dnT / close - 1) * 100) + ")"
+        _topLn = na(topMe) ? "▲ TOP n/a" : "▲ TOP " + f_p(topMe) + (na(topTMe) ? "" : " · " + str.format_time(topTMe, "MMM yy")) + " · " + f_pc((close / topMe - 1) * 100) + (topLMe == 1 ? " (live)" : " (confirmed)")
+        _botLn = na(botMe) ? "▼ BOTTOM n/a" : "▼ BOTTOM " + f_p(botMe) + (na(botTMe) ? "" : " · " + str.format_time(botTMe, "MMM yy")) + " · " + f_pc((close / botMe - 1) * 100) + (botLMe == 1 ? " (live low)" : " (confirmed)") + (radarOn and _rdr >= 3 ? " · radar " + str.tostring(_rdr) + "/22" : "")
+        _upTxt = na(_up1) ? "Above: open air on this chart" : "Next up " + f_p(_up1) + _pct1 + (na(_upT) ? "" : " → " + f_p(_upT) + _pct2)
+        _dnTxt = na(_dn1) ? "Below: no floor on this chart" : "Next down " + f_p(_dn1) + _pct3 + (na(_dnT) ? "" : " → " + f_p(_dnT) + _pct4)
+        f_cell(0, 5, "TOP · BOTTOM\n· LEVELS", color.new(#0d47a1, 0), color.white)
+        f_cell(1, 5, _topLn + "\n" + _botLn + "\n" + _upTxt + "\n" + _dnTxt + (_holdTx == "" ? "" : "\n" + _holdTx) + (_flTx == "" ? "" : "\n" + _flTx), color.new(#0d47a1, 0), color.white)
+
+    // ROW 7 — WHEN TO BUY: the Weinstein plan, plus the early entry from the bottom radar
+    _ext   = na(m30Me) or m30Me <= 0 ? na : (pxMe / m30Me - 1) * 100
+    _above = not na(m30Me) and pxMe > m30Me
+    _stopP = _stg == 1 ? botMe : _stg == 2 ? m30Me : na
+    _riskP = na(_stopP) or _stopP <= 0 or _stopP >= close ? na : (_stopP / close - 1) * 100
+    _rewP  = na(topMe) or topMe <= close or topLMe == 1 ? na : (topMe / close - 1) * 100
+    _rr    = na(_riskP) or na(_rewP) or _riskP >= 0 ? na : _rewP / math.abs(_riskP)
+    _rrTxt = na(_riskP) ? "" : "Stop " + f_p(_stopP) + " (" + f_pc(_riskP) + ")" + (na(_rewP) ? "" : " · to top " + f_pc(_rewP) + " · R:R " + str.tostring(_rr, "#.#"))
+    _bpHot = _stg == 2 and nz(bkMe) + nz(dpMe) > 0 and _rsOK and not (not na(_ext) and _ext > 25)
+    _bpGo  = _early and _rdr >= radarStrong
+    _fRng  = not na(topMe) and not na(botMe) and topMe > botMe ? topMe - botMe : na
+    _f382  = na(_fRng) ? na : topMe - 0.382 * _fRng
+    _f500  = na(_fRng) ? na : topMe - 0.5 * _fRng
+    _f618  = na(_fRng) ? na : topMe - 0.618 * _fRng
+    _inZ   = not na(_f382) and close <= _f382 * 1.02 and close >= _f618 * 0.97
+    _fibTx = "38.2% " + f_p(_f382) + " · 50% " + f_p(_f500) + " · 61.8% " + f_p(_f618)
+    _lowRisk = _stg == 3 or (_stg == 2 and not na(_ext) and _ext > 25)
+    _rdrOn = _rdrZ and _rdr >= 3
+    _bpHead = _stg == 0 ? "– too new to stage"
+          : _bpGo ? "✅ BOTTOM CONFIRMED — buy half now (radar " + str.tostring(_rdr) + "/22)"
+          : _early ? "◔ EARLY ENTRY — 1/3 starter (radar " + str.tostring(_rdr) + "/22)"
+          : _rdrZ and _rdr >= radarMin and not _confOn and _bnc <= radarLate ? "👁 BOTTOMING — radar " + str.tostring(_rdr) + "/22, needs the 10W reclaim, slope, a base, a higher low or a structure break"
+          : _rdrZ and _rdr >= radarMin ? "⏳ LATE — +" + str.tostring(_bnc, "#") + "% off the low, wait for a pullback"
+          : _rdrOn ? "👁 BOTTOMING? radar " + str.tostring(_rdr) + "/22, needs " + str.tostring(radarMin)
+          : _stg == 4 ? "⛔ NOT YET — Stage 4, radar " + str.tostring(_rdr) + "/22"
+          : _lowRisk and _inZ ? "◔ PULLBACK ZONE — scale in 1/3 here"
+          : _stg == 3 and not na(_f618) and close < _f618 * 0.97 ? "⚠ UNDER THE 61.8% LEVEL — uptrend failing, wait for the radar"
+          : _lowRisk and not na(_f382) ? "⏳ DON'T CHASE — wait for the pullback"
+          : _stg == 3 ? "⚠ STOP BUYING — Stage 3 tops out"
+          : _stg == 1 ? (_above ? "◔ STARTER ZONE (1/3 size)" : "👁 WAIT — still under the 30W MA")
+          : _bpHot ? "✅ START BUYING NOW"
+          : not na(_ext) and _ext > 25 ? "⏸ EXTENDED +" + str.tostring(_ext, "#") + "% — wait for a dip"
+          : "► BUY THE DIP OR BREAKOUT"
+    _bpL2 = _rdrOn ? "Low " + f_p(botMe) + (botLMe == 1 ? " (live)" : "") + " · now " + f_pc(_bnc) + " off it · early sign, higher risk"
+          : _lowRisk and not na(_f382) ? "Pullback zones of the last rise: " + _fibTx
+          : _stg == 4 and _flShow ? (_liveDn ? "Low " + f_p(botMe) + " is " + _cfTx + " · if it breaks: " + f_p(_bestLo) + " – " + f_p(_bestHi) : "Likely floor " + f_p(_bestLo) + " – " + f_p(_bestHi) + " · buy only after the radar confirms there")
+          : _stg == 4 ? "Earliest start: Stage 1, the 30W MA flat and a weekly close over it (" + f_p(m30Me) + ")" + (_imp and _above ? " — early sign is on" : "")
+          : _stg == 3 ? "Only re-enter if price closes over the top " + f_p(topMe) + " with the 30W MA rising"
+          : _stg == 1 ? "Starter: weekly close over the 30W MA " + f_p(m30Me) + ", RS not falling"
+          : _stg == 2 ? "Buy zone " + f_p(m30Me) + " – " + f_p(m10Me * (1 + dipNear / 100)) + " (30W MA to the 10W)"
+          : ""
+    _bpL3 = _early ? "Stop " + f_p(_eStop) + " (" + f_pc(_eRisk) + ") · first target 30W MA " + f_p(m30Me) + (na(_eTgt) ? "" : " (" + f_pc(_eTgt) + ")") + (na(_eRR) ? "" : " · R:R " + str.tostring(_eRR, "#.#"))
+          : _lowRisk and not na(_f618) ? "1/3 at each zone, stop under " + f_p(_f618 * 0.97) + " (" + f_pc((_f618 * 0.97 / close - 1) * 100) + ")" + (na(w200) ? "" : " · floor 200W MA " + f_p(w200))
+          : _stg == 4 ? "Then: 1/3 starter, add on a base breakout over the high with volume"
+          : _stg == 3 ? "Risk: a close under the 30W MA " + f_p(m30Me) + " turns it into Stage 4"
+          : _stg == 1 ? "Add the rest on a close over " + (na(bhMe) ? "the base high" : f_p(bhMe)) + " with volume " + str.tostring(brkVol, "#.#") + "×+"
+          : _stg == 2 ? "Or add on a close over " + (na(bhMe) ? "the base high" : f_p(bhMe)) + " with volume " + str.tostring(brkVol, "#.#") + "×+"
+          : ""
+    _tg1 = not na(topMe) and topMe > botMe ? botMe + 0.382 * (topMe - botMe) : na
+    _tg2 = not na(topMe) and topMe > botMe ? botMe + 0.5 * (topMe - botMe) : na
+    _tg3 = not na(topMe) and topMe > botMe ? botMe + 0.618 * (topMe - botMe) : na
+    _bpL4 = _early ? "Targets: " + f_p(_tg1) + " · " + f_p(_tg2) + " · " + f_p(_tg3) + " (38.2 / 50 / 61.8% of the drop) · add over the 30W MA " + f_p(m30Me)
+          : _stg == 4 ? "Bottom so far " + (na(botMe) ? "n/a" : f_p(botMe)) + (botLMe == 1 ? " (live low, can still fall)" : " (confirmed)")
+          : _lowRisk and not na(_f382) ? "Over the top " + f_p(topMe) + " is chasing: half size only, after a base"
+          : _stg == 3 ? ""
+          : _stg == 2 ? _rrTxt + (na(e21W) ? "" : " · trail: 21W EMA " + f_p(e21W)) + (na(lastHL) ? "" : " / last higher low " + f_p(lastHL))
+          : _rrTxt
+    string _chA = ""
+    string _chB = ""
+    if radarOn and _rdr > 0
+        for _k = 0 to 21
+            _chip = (f_bit(rBitsMe, _k) ? "✔" : "·") + array.get(rdrNm, _k) + "  "
+            if _k < 11
+                _chA += _chip
+            else
+                _chB += _chip
+    _bpBg = _bpGo ? color.new(#00e676, 0) : _early ? color.new(#00838f, 0) : _bpHot ? color.new(#00e676, 0) : _lowRisk and _inZ ? _gB : _stg == 2 ? _gB : _stg == 1 ? _nB : _stg == 3 ? _aB : _rB
+    _bpTx = _bpGo or _bpHot or (_stg == 3 and not _early and not _inZ) ? color.black : color.white
+    f_cell(0, 6, "WHEN TO\nBUY", _bpBg, _bpTx)
+    f_cell(1, 6, _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\nRadar " + _chA + "\n" + _chB), _bpBg, _bpTx)
+
+    // ROW 8 — RECESSION
+    if recOn
+        _mSahm = f_recV(recSahm)
+        _mUr   = f_recV(recUr)
+        _mIc   = f_recV(recIcsa)
+        _mIcLo = f_recA(recIcsa)
+        _mCc   = f_recV(recCcsa)
+        _mCcP  = f_recA(recCcsa)
+        _mYc   = f_recV(recYc)
+        _mHy   = f_recV(recHy)
+        _mHyP  = f_recA(recHy)
+        _mIcPc = na(_mIc) or na(_mIcLo) or _mIcLo <= 0 ? na : (_mIc / _mIcLo - 1) * 100
+        _mHyCh = _mHy - _mHyP
+        // claims are shown in thousands / millions whichever unit the feed uses
+        _mIcK  = _mIc >= 10000 ? _mIc / 1000 : _mIc
+        _mCcM  = _mCc >= 100000 ? _mCc / 1000000 : _mCc / 1000
+        _sSahm = na(_mSahm) ? -1 : _mSahm >= sahmRed ? 2 : _mSahm >= sahmAmb ? 1 : 0
+        _sClm  = na(_mIcPc) ? -1 : _mIcPc >= clmRed ? 2 : _mIcPc >= clmAmb ? 1 : 0
+        _sYc   = na(_mYc) ? -1 : _mYc < ycRed ? 2 : _mYc < ycAmb ? 1 : 0
+        _sHy   = na(_mHy) ? -1 : _mHy >= hyRed or nz(_mHyCh) >= hyRedChg ? 2 : _mHy >= hyAmb or nz(_mHyCh) >= hyAmbChg ? 1 : 0
+        _sAi   = aiCapex == "Rising" ? 0 : aiCapex == "Flat" ? 1 : 2
+        _nRed  = (_sSahm == 2 ? 1 : 0) + (_sClm == 2 ? 1 : 0) + (_sYc == 2 ? 1 : 0) + (_sHy == 2 ? 1 : 0) + (_sAi == 2 ? 1 : 0)
+        _nAmb  = (_sSahm == 1 ? 1 : 0) + (_sClm == 1 ? 1 : 0) + (_sYc == 1 ? 1 : 0) + (_sHy == 1 ? 1 : 0) + (_sAi == 1 ? 1 : 0)
+        _nMis  = (_sSahm < 0 ? 1 : 0) + (_sClm < 0 ? 1 : 0) + (_sYc < 0 ? 1 : 0) + (_sHy < 0 ? 1 : 0)
+        _risk  = _nRed >= 3 ? 2 : _nRed >= 1 or _nAmb >= 2 ? 1 : _nMis >= 2 ? -1 : 0
+        _riskW = _risk == 2 ? "HIGH" : _risk == 1 ? "ELEVATED" : _risk == 0 ? "LOW" : "NOT ENOUGH DATA"
+        _lSahm = f_recW(_sSahm) + " · Sahm rule " + (na(_mSahm) ? "–" : str.tostring(_mSahm, "0.00")) + " · UR " + (na(_mUr) ? "–" : str.tostring(_mUr, "0.0") + "%") + " · " + f_recD(recSahm, "MMM yyyy")
+        _lClm  = f_recW(_sClm) + " · Jobless claims 4wk " + (na(_mIcK) ? "–" : str.tostring(_mIcK, "#") + "k") + " · " + (na(_mIcPc) ? "–" : f_recSg(_mIcPc, "0") + "%") + " vs 52w low · cont " + (na(_mCcM) ? "–" : str.tostring(_mCcM, "0.00") + "M") + (na(_mCc) or na(_mCcP) ? "" : _mCc > _mCcP ? " ▲" : _mCc < _mCcP ? " ▼" : " ▬") + " · wk " + f_recD(recIcsa, "dd MMM yyyy")
+        _lYc   = f_recW(_sYc) + " · Yield curve 10y-2y " + f_recSg(_mYc, "0.00") + " pp · " + f_recD(recYc, "dd MMM yyyy")
+        _lHy   = f_recW(_sHy) + " · HY credit spread " + (na(_mHy) ? "–" : str.tostring(_mHy, "0.00")) + " · 1m " + f_recSg(_mHyCh, "0.00") + " · " + f_recD(recHy, "dd MMM yyyy")
+        _lAi   = f_recW(_sAi) + " · AI capex " + aiCapex + " (set by hand)"
+        _lSum  = "MACRO RISK: " + _riskW + " — " + str.tostring(_nRed) + "/5 red, " + str.tostring(_nAmb) + "/5 amber" + (_nMis > 0 ? ", " + str.tostring(_nMis) + " no data" : "")
+        _rcBg  = _risk == 2 ? _rB : _risk == 1 ? _aB : _risk == 0 ? _gB : _nB
+        _rcTx  = _risk == 1 ? color.black : color.white
+        f_cell(0, 7, "RECESSION\n" + _riskW, _rcBg, _rcTx)
+        f_cell(1, 7, _lSum + "\n" + _lSahm + "\n" + _lClm + "\n" + _lYc + "\n" + _lHy + "\n" + _lAi, _rcBg, _rcTx)
+
+    array.set(rMiss, 0, 0)
+    array.clear(rSym)
+    array.clear(rStg)
+    array.clear(rVer)
+    array.clear(rKind)
+
+alertcondition(stgChg and stgN == 1, title = "Stage 1 begins (basing)", message = "{{ticker}}: entered Stage 1, the 30-week average has flattened after a decline")
+alertcondition(stgChg and stgN == 2, title = "Stage 2 begins (advancing)", message = "{{ticker}}: entered Stage 2, the 30-week average is rising and price is above it")
+alertcondition(stgChg and stgN == 3, title = "Stage 3 begins (topping)", message = "{{ticker}}: entered Stage 3, protect gains and stop adding")
+alertcondition(stgChg and stgN == 4, title = "Stage 4 begins (declining)", message = "{{ticker}}: entered Stage 4, the 30-week average is falling, avoid")
+alertcondition(mktConf and not mktConf[1], title = "Market follow-through day confirmed", message = "The index has confirmed an uptrend with a follow-through day")
+alertcondition(dVerd == 1 and wVerd == 1, title = "Snapshot — Daily and Weekly both bullish", message = "{{ticker}}: Daily and Weekly both read BULLISH")
+alertcondition(dVerd == -1 and wVerd == -1, title = "Snapshot — Daily and Weekly both bearish", message = "{{ticker}}: Daily and Weekly both read BEARISH")
+alertcondition(rdrCross, title = "Bottom radar: probable bottom", message = "{{ticker}}: bottom radar reached the entry points, early entry with the stop under the low")
