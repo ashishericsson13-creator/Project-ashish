@@ -200,6 +200,10 @@ f_bench() =>
     var bool  _recl = false
     _d50 = ta.sma(close, 50)
     _corr = not na(_d50) and close < _d50
+    // The day the index closes back over its 50-day can itself be the
+    // follow-through, so count that day before the attempt is cleared.
+    _cross = not _corr and _att > 0 and low >= _attLo
+    _cnt   = _cross ? _att + 1 : 0
     if not _corr
         _att := 0
         _attLo := na
@@ -216,7 +220,7 @@ f_bench() =>
     else
         _att := _att + 1
     _pct = close[1] > 0 ? (close - close[1]) / close[1] * 100 : 0.0
-    _ftd = _att >= ftdDay and _pct >= ftdPct and volume > volume[1]
+    _ftd = math.max(_att, _cnt) >= ftdDay and _pct >= ftdPct and volume > volume[1]
     if _ftd
         _ftdAgo := 0
         _recl := false
@@ -247,7 +251,7 @@ mktUnd  = not na(bD50) and not na(bNow) and bNow < bD50
 // belong to that symbol. Returns, in order:
 //  0 stage (0 = too new)      1 slope %          2 slope % ten weeks earlier
 //  3 30W average              4 10W average      5 close        6 close 26w ago
-//  7 volume vs 10W average    8 dip 0/1          9 breakout 0/1 10 base high
+//  7 volume vs 10W average (last completed week)    8 dip 0/1          9 breakout 0/1 10 base high
 // 11 swing structure          12 % of last rise given back
 // 13 TOP price  14 TOP time  15 TOP live 0/1
 // 16 BOTTOM price 17 time    18 live 0/1
@@ -280,11 +284,19 @@ f_core() =>
     // 3. triggers: a light pullback to the 10-week, or a breakout from a base
     _va   = ta.sma(volume, 10)
     _vx   = na(_va) or _va <= 0 ? na : volume / _va
-    _dip  = _stage == 2 and not na(_m10) and low <= _m10 * (1 + dipNear / 100) and (na(_vx) or _vx <= dipVol)
+    // Volume of a half-finished week always looks light, so triggers come from
+    // completed weeks. During a live week last week's trigger stays on, but only
+    // while the stage and the price still support it.
+    _done = time_close <= timenow
+    _vxW  = _done ? _vx : _vx[1]
+    _dipR = _stage == 2 and not na(_m10) and low <= _m10 * (1 + dipNear / 100) and (na(_vx) or _vx <= dipVol)
     _bHi  = ta.highest(high, brkN)[1]
     _bLo  = ta.lowest(low, brkN)[1]
     _base = not na(_bLo) and _bLo > 0 and (_bHi - _bLo) / _bLo * 100 <= baseW
-    _brk  = (_stage == 1 or _stage == 2) and _base and close > _bHi and not na(_vx) and _vx >= brkVol and close > close[1]
+    _brkR = (_stage == 1 or _stage == 2) and _base and close > _bHi and not na(_vx) and _vx >= brkVol and close > close[1]
+    _dip  = _done ? _dipR : _dipR[1] and _stage == 2 and close <= _m10 * (1 + dipNear / 100)
+    _brk  = _done ? _brkR : _brkR[1] and (_stage == 1 or _stage == 2) and close > _bHi[1]
+    _bOut = not _done and _brk ? _bHi[1] : _base ? _bHi : na
 
     // 4. major swings: confirmed only after a reversal of _thr percent
     _atr  = ta.atr(14)
@@ -400,26 +412,39 @@ f_core() =>
     _rSx    = ta.crossover(_rSk, _rSd) and _rSk < 50 ? 1 : 0
     _rUpV   = math.sum(close > close[1] ? volume : 0.0, 8)
     _rDnV   = math.sum(close < close[1] ? volume : 0.0, 8)
-    _c1  = _rZone and ta.highest(nz(_vx), 6) >= 2.0 and _rLo8 <= _rLo26 * 1.03
+    // v6 skips the right side of "and" when the left side is false, so every
+    // ta.* value is calculated here, on every bar, before the clues read it.
+    _rVx6   = ta.highest(nz(_vx), 6)
+    _rBbLo  = ta.lowest(_rBbD, 4)
+    _rSkLo  = ta.lowest(_rSk, 6)
+    _rSxHi  = ta.highest(_rSx, 3)
+    _rLo3   = ta.lowest(low, 3)
+    _rLo4   = ta.lowest(low, 4)
+    _rClLo4 = ta.lowest(close, 4)
+    _c1  = _rZone and _rVx6 >= 2.0 and _rLo8 <= _rLo26 * 1.03
     _c2  = _rZone and _rRsiLo <= 32 and _rRsi > _rRsiLo + 5
     _c3  = _rZone and not na(_rPo) and _rLo8 <= _rPo * 1.02 and ((not na(_rRo) and _rRo < 40 and _rRsiLo > _rRo + 2) or (not na(_rMhOld) and _rMhOld < 0 and _rMhLo > _rMhOld))
     _c4  = _rZone and (_rCdl or _rCdl[1])
-    _c5  = _rZone and ta.lowest(_rBbD, 4) < 0 and _rBbD > 0
-    _c6  = _rZone and ta.lowest(_rSk, 6) < 20 and ta.highest(_rSx, 3) == 1
+    _c5  = _rZone and _rBbLo < 0 and _rBbD > 0
+    _c6  = _rZone and _rSkLo < 20 and _rSxHi == 1
     _c7  = _rZone and close > _m10 and _m10 > _m10[1]
     _c8  = _rZone and not na(_slp) and not na(_slp0) and _slp > _slp0 and (_m30 - _m30[3]) > (_m30[3] - _m30[6])
     _c9  = _rZone and _rDnV > 0 and _rUpV >= 1.2 * _rDnV
     _c10 = _rZone and (_rDd <= -35 or close < _m30 * 0.75)
-    _c11 = _rZone and ta.lowest(low, 3) > _rLo8 and close > _rLo8 * 1.05
+    _c11 = _rZone and _rLo3 > _rLo8 and close > _rLo8 * 1.05
     [_rDip, _rDim, _rAdx] = ta.dmi(14, 14)
     _rObv   = ta.obv
+    _rObvLo  = ta.lowest(_rObv, 8)
+    _rObvOld = ta.lowest(_rObv, 18)[8]
     _c12 = _rZone and not na(_rAdx) and _rAdx > 25 and _rAdx < _rAdx[1] and _rAdx[1] < _rAdx[2] and _rDim < _rDim[2]
-    _c13 = _rZone and _rLo8 <= _rPo * 1.02 and ta.lowest(_rObv, 8) > ta.lowest(_rObv, 18)[8]
+    _c13 = _rZone and _rLo8 <= _rPo * 1.02 and _rObvLo > _rObvOld
     _rPrev = ta.lowest(low, 20)[3]
     _rOld  = ta.lowest(low, 22)[4]
-    _c14 = _rZone and ta.lowest(low, 3) < _rPrev and close > _rPrev
-    _c15 = _rZone and ta.sma(volume, 3) < 0.75 * ta.sma(volume, 20) and close < _rLo8 * 1.10
-    _c16 = _rZone and ta.lowest(low, 4) >= _rOld * 0.99 and ta.lowest(low, 4) <= _rOld * 1.04 and _rOld <= _rLo26 * 1.001
+    _c14 = _rZone and _rLo3 < _rPrev and close > _rPrev
+    _rDry  = ta.sma(volume, 3) < 0.75 * ta.sma(volume, 20)
+    _rDryW = _done ? _rDry : _rDry[1]
+    _c15 = _rZone and _rDryW and close < _rLo8 * 1.10
+    _c16 = _rZone and _rLo4 >= _rOld * 0.99 and _rLo4 <= _rOld * 1.04 and _rOld <= _rLo26 * 1.001
     _rE9   = ta.ema(close, 9)
     _rE21  = ta.ema(close, 21)
     _rXu   = ta.crossover(_rE9, _rE21) ? 1 : 0
@@ -432,21 +457,25 @@ f_core() =>
     _rIH1  = ta.valuewhen(not na(_rPvH), bar_index - 2, 0)
     _rIH0  = ta.valuewhen(not na(_rPvH), bar_index - 2, 1)
     _rTl   = not na(_rPH0) and _rPH1 < _rPH0 and _rIH1 > _rIH0 ? _rPH1 + (_rPH1 - _rPH0) / (_rIH1 - _rIH0) * (bar_index - _rIH1) : na
+    _rXuHi = ta.highest(_rXu, 4)
+    _rTlLo = ta.lowest(close - _rTl, 4)
     _c17 = _rZone and (_rDoji or _rDoji[1]) and _rLo8 <= _rLo26 * 1.03
     _c18 = _rZone and close > _rE9 and _rE9 > _rE9[1]
-    _c19 = _rZone and ta.highest(_rXu, 4) == 1
+    _c19 = _rZone and _rXuHi == 1
     _c20 = _rZone and not na(_rPL0) and _rPL1 > _rPL0
-    _c21 = _rZone and not na(_rPH1) and close > _rPH1 and ta.lowest(close, 4) < _rPH1
-    _c22 = _rZone and not na(_rTl) and close > _rTl and ta.lowest(close - _rTl, 4) < 0
+    _c21 = _rZone and not na(_rPH1) and close > _rPH1 and _rClLo4 < _rPH1
+    _c22 = _rZone and not na(_rTl) and close > _rTl and _rTlLo < 0
     _rScore = (_c1 ? 1 : 0) + (_c2 ? 1 : 0) + (_c3 ? 1 : 0) + (_c4 ? 1 : 0) + (_c5 ? 1 : 0) + (_c6 ? 1 : 0) + (_c7 ? 1 : 0) + (_c8 ? 1 : 0) + (_c9 ? 1 : 0) + (_c10 ? 1 : 0) + (_c11 ? 1 : 0) + (_c12 ? 1 : 0) + (_c13 ? 1 : 0) + (_c14 ? 1 : 0) + (_c15 ? 1 : 0) + (_c16 ? 1 : 0) + (_c17 ? 1 : 0) + (_c18 ? 1 : 0) + (_c19 ? 1 : 0) + (_c20 ? 1 : 0) + (_c21 ? 1 : 0) + (_c22 ? 1 : 0)
     _rBits  = (_c1 ? 1 : 0) + (_c2 ? 2 : 0) + (_c3 ? 4 : 0) + (_c4 ? 8 : 0) + (_c5 ? 16 : 0) + (_c6 ? 32 : 0) + (_c7 ? 64 : 0) + (_c8 ? 128 : 0) + (_c9 ? 256 : 0) + (_c10 ? 512 : 0) + (_c11 ? 1024 : 0) + (_c12 ? 2048 : 0) + (_c13 ? 4096 : 0) + (_c14 ? 8192 : 0) + (_c15 ? 16384 : 0) + (_c16 ? 32768 : 0) + (_c17 ? 65536 : 0) + (_c18 ? 131072 : 0) + (_c19 ? 262144 : 0) + (_c20 ? 524288 : 0) + (_c21 ? 1048576 : 0) + (_c22 ? 2097152 : 0)
 
-    [_stage, _slp, _slp0, _m30, _m10, close, close[rsLen], _vx, _dip ? 1 : 0, _brk ? 1 : 0, _base ? _bHi : na, _sw, _ret, _top, _topT, _topLive ? 1 : 0, _bot, _botT, _botLive ? 1 : 0, _B0, _B0t, _B1, _B1t, _chD, _rScore, _rBits, _T0]
+    [_stage, _slp, _slp0, _m30, _m10, close, close[rsLen], _vxW, _dip ? 1 : 0, _brk ? 1 : 0, _bOut, _sw, _ret, _top, _topT, _topLive ? 1 : 0, _bot, _botT, _botLive ? 1 : 0, _B0, _B0t, _B1, _B1t, _chD, _rScore, _rBits, _T0]
 
 // The watchlist only needs the stage and the trigger, from the very same code.
 f_list() =>
     [_s, _sl, _sl0, _a, _b, _c, _d, _vx, _dp, _bk, _bh, _sw, _rt, _tp, _tpT, _tpL, _bt, _btT, _btL, _b0, _b0t, _b1, _b1t, _chd, _rsc, _rbt, _t0x] = f_core()
-    [_s, _dp, _bk, _c, _d]
+    // Packed into two values to stay under Pine's limit on tuple elements:
+    // stage * 100 + dip * 10 + breakout, and the return over rsLen weeks.
+    [_s * 100 + _dp * 10 + _bk, _d > 0 ? _c / _d : na]
 
 var array<string> rSym  = array.new<string>()
 var array<int>    rStg  = array.new<int>()
@@ -459,11 +488,14 @@ f_verdict(int _st, int _dp, int _bk, bool _rs) =>
     _entry = _bk == 1 or _dp == 1
     _st == 0 ? 1 : _st == 2 and _entry and _rs ? 3 : _st == 1 and _bk == 1 and _rs ? 3 : _st == 2 ? 2 : _st == 1 ? 1 : 0
 
-f_pushL(string _sym, int _st, int _dp, int _bk, float _px, float _og) =>
-    if barstate.islast and na(_px)
+f_pushL(string _sym, int _code, float _ret) =>
+    if barstate.islast and na(_code)
         array.set(rMiss, 0, array.get(rMiss, 0) + 1)
-    if barstate.islast and not na(_px) and f_base(_sym) != chartBase
-        _rs = na(_og) or _og <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : _px / _og > bwNow / bwOld
+    if barstate.islast and not na(_code) and f_base(_sym) != chartBase
+        _st = int(math.floor(_code / 100))
+        _dp = int(math.floor(_code / 10)) % 10
+        _bk = _code % 10
+        _rs = na(_ret) or na(bwNow) or na(bwOld) or bwOld <= 0 ? false : _ret > bwNow / bwOld
         array.push(rSym, f_label(_sym))
         array.push(rStg, nz(_st))
         array.push(rVer, f_verdict(nz(_st), nz(_dp), nz(_bk), _rs))
@@ -570,7 +602,9 @@ f_dc() =>
     _tws   = close > open and close[1] > open[1] and close[2] > open[2] and close > close[1] and close[1] > close[2] and open > open[1] and open[1] > open[2]
     _tbc   = close < open and close[1] < open[1] and close[2] < open[2] and close < close[1] and close[1] < close[2] and open < open[1] and open[1] < open[2]
     _p     = _bEng ? 1 : _ham ? 2 : _mStar ? 3 : _tws ? 5 : _pier ? 4 : _drag ? 6 : _sEng ? -1 : _star ? -2 : _eStar ? -3 : _tbc ? -5 : _dark ? -4 : _grav ? -6 : 0
-    _brk   = close > ta.highest(high, patLook)[1] ? 1 : close < ta.lowest(low, patLook)[1] ? -1 : 0
+    _bkHi  = ta.highest(high, patLook)[1]
+    _bkLo  = ta.lowest(low, patLook)[1]
+    _brk   = close > _bkHi ? 1 : close < _bkLo ? -1 : 0
     _rsiDL = ta.lowest(_rsiD, 4)
     [_rsiD, _d50, _d200, _hs, _p, nz(_p[1]), nz(_p[2]), _brk, close, _rsiDL]
 
@@ -751,46 +785,46 @@ if barstate.islast
         chLo := line.new(b0tMe, b0Me, b1tMe, b1Me, xloc = xloc.bar_time, extend = extend.right, color = chCol, width = 2, style = line.style_dashed)
         chUp := line.new(b0tMe, b0Me + chdMe, b1tMe, b1Me + chdMe, xloc = xloc.bar_time, extend = extend.right, color = chCol, width = 2, style = line.style_dashed)
 
-[st01, dp01, bk01, px01, og01] = request.security(sym01, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym01, st01, dp01, bk01, px01, og01)
-[st02, dp02, bk02, px02, og02] = request.security(sym02, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym02, st02, dp02, bk02, px02, og02)
-[st03, dp03, bk03, px03, og03] = request.security(sym03, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym03, st03, dp03, bk03, px03, og03)
-[st04, dp04, bk04, px04, og04] = request.security(sym04, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym04, st04, dp04, bk04, px04, og04)
-[st05, dp05, bk05, px05, og05] = request.security(sym05, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym05, st05, dp05, bk05, px05, og05)
-[st06, dp06, bk06, px06, og06] = request.security(sym06, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym06, st06, dp06, bk06, px06, og06)
-[st07, dp07, bk07, px07, og07] = request.security(sym07, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym07, st07, dp07, bk07, px07, og07)
-[st08, dp08, bk08, px08, og08] = request.security(sym08, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym08, st08, dp08, bk08, px08, og08)
-[st09, dp09, bk09, px09, og09] = request.security(sym09, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym09, st09, dp09, bk09, px09, og09)
-[st10, dp10, bk10, px10, og10] = request.security(sym10, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym10, st10, dp10, bk10, px10, og10)
-[st11, dp11, bk11, px11, og11] = request.security(sym11, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym11, st11, dp11, bk11, px11, og11)
-[st12, dp12, bk12, px12, og12] = request.security(sym12, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym12, st12, dp12, bk12, px12, og12)
-[st13, dp13, bk13, px13, og13] = request.security(sym13, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym13, st13, dp13, bk13, px13, og13)
-[st14, dp14, bk14, px14, og14] = request.security(sym14, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym14, st14, dp14, bk14, px14, og14)
-[st15, dp15, bk15, px15, og15] = request.security(sym15, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym15, st15, dp15, bk15, px15, og15)
-[st16, dp16, bk16, px16, og16] = request.security(sym16, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym16, st16, dp16, bk16, px16, og16)
-[st17, dp17, bk17, px17, og17] = request.security(sym17, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym17, st17, dp17, bk17, px17, og17)
-[st18, dp18, bk18, px18, og18] = request.security(sym18, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym18, st18, dp18, bk18, px18, og18)
-[st19, dp19, bk19, px19, og19] = request.security(sym19, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym19, st19, dp19, bk19, px19, og19)
-[st20, dp20, bk20, px20, og20] = request.security(sym20, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
-f_pushL(sym20, st20, dp20, bk20, px20, og20)
+[cd01, rr01] = request.security(sym01, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym01, cd01, rr01)
+[cd02, rr02] = request.security(sym02, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym02, cd02, rr02)
+[cd03, rr03] = request.security(sym03, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym03, cd03, rr03)
+[cd04, rr04] = request.security(sym04, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym04, cd04, rr04)
+[cd05, rr05] = request.security(sym05, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym05, cd05, rr05)
+[cd06, rr06] = request.security(sym06, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym06, cd06, rr06)
+[cd07, rr07] = request.security(sym07, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym07, cd07, rr07)
+[cd08, rr08] = request.security(sym08, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym08, cd08, rr08)
+[cd09, rr09] = request.security(sym09, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym09, cd09, rr09)
+[cd10, rr10] = request.security(sym10, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym10, cd10, rr10)
+[cd11, rr11] = request.security(sym11, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym11, cd11, rr11)
+[cd12, rr12] = request.security(sym12, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym12, cd12, rr12)
+[cd13, rr13] = request.security(sym13, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym13, cd13, rr13)
+[cd14, rr14] = request.security(sym14, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym14, cd14, rr14)
+[cd15, rr15] = request.security(sym15, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym15, cd15, rr15)
+[cd16, rr16] = request.security(sym16, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym16, cd16, rr16)
+[cd17, rr17] = request.security(sym17, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym17, cd17, rr17)
+[cd18, rr18] = request.security(sym18, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym18, cd18, rr18)
+[cd19, rr19] = request.security(sym19, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym19, cd19, rr19)
+[cd20, rr20] = request.security(sym20, "W", f_list(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+f_pushL(sym20, cd20, rr20)
 
 // ═══════════════════════════════════════════════════════════════
 // RECESSION INDICATOR (US macro data from FRED)
