@@ -65,8 +65,8 @@ radarMin = input.int(9, "Points for an early entry", minval = 3, maxval = 21, to
 radarStrong = input.int(13, "Points for a confirmed bottom", minval = 4, maxval = 22, group = "C. Bottom radar")
 radarLate = input.float(30.0, "Too late once price is this % above the low", minval = 10.0, maxval = 100.0, step = 5.0, group = "C. Bottom radar")
 radarMk   = input.bool(true, "Mark the first week the radar reaches the entry points (BTM)", group = "C. Bottom radar")
-lowOn     = input.bool(true, "Fast low signal (LOW)", tooltip = "Reads daily bars, so it comes much closer to the low than the weekly radar, but it is wrong far more often. Use a small position and the stop.", group = "C. Bottom radar")
-lowNeed   = input.int(3, "Fast low: clues needed (of 5)", minval = 1, maxval = 5, tooltip = "Oversold RSI, RSI holding up while price makes a new low, a volume surge, price 12% under its 50-day average, a buying candle. 4 gives fewer signals.", group = "C. Bottom radar")
+lowOn     = input.bool(true, "Fast low signal (LOW)", tooltip = "Reads daily bars, so it comes much closer to the low than the weekly radar, but about 2 of 3 signals fail. Tested on 20 US stocks 1990-2022 (closing prices) and 20 coins 2017-2026: the low held for 60 days about a third of the time. Use a small position and the stop.", group = "C. Bottom radar")
+lowNeed   = input.int(3, "Fast low: clues needed (of 5)", minval = 1, maxval = 5, tooltip = "Oversold RSI, RSI holding up while price makes a new low, a volume surge, price 12% under its 50-day average, a buying candle. 4 gives fewer signals, but in testing they were not more reliable.", group = "C. Bottom radar")
 lowExt    = input.float(8.0, "Fast low: no signal once price is this % above the low", minval = 2.0, maxval = 20.0, step = 0.5, group = "C. Bottom radar")
 floorOn   = input.bool(true, "Likely floor zone (shaded box + panel line)", tooltip = "Collects support levels below price: Fibonacci 50 / 61.8 / 78.6 of the last advance, the 200-week average, the previous major bottoms, the channel rail and the 52 / 104 / 260-week lows. The zone where the most of them agree is the likely floor.", group = "C. Bottom radar")
 floorCol  = input.color(#006064, "Floor zone colour", group = "C. Bottom radar")
@@ -1380,7 +1380,7 @@ if barstate.islast
     // the fast daily low signal, first line of this row while it is fresh
     _ebOn   = lowOn and nz(ebSt) == 1 and not na(ebLo) and close > ebLo * 0.99
     _ebNear = _ebOn and close <= ebLo * (1 + lowExt / 100)
-    _ebTx   = _ebNear ? "🎯 " + (ebN >= 4 ? "STRONG " : "") + "LOW SIGNAL — small buy (1/4), stop " + f_p(ebLo * 0.99) + " (" + f_pc((ebLo * 0.99 / close - 1) * 100) + ")\n"
+    _ebTx   = _ebNear ? "🎯 LOW SIGNAL (fails 2 of 3) — small buy (1/4), stop " + f_p(ebLo * 0.99) + " (" + f_pc((ebLo * 0.99 / close - 1) * 100) + ")\n"
           : _ebOn ? "🎯 Low signal was at " + f_p(ebPx) + " (" + str.format_time(ebT, "dd MMM") + "), don't chase\n"
           : lowOn and nz(ebSt) > 0 ? "🎯 Low signal failed, price broke that low\n"
           : ""
