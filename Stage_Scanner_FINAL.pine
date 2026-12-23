@@ -633,6 +633,11 @@ f_dc() =>
     _eDone = time_close <= timenow
     _eSet  = close <= _eHi * 0.8 and _eLo <= _eLo60 and close <= _eLo * (1 + lowExt / 100) and _eN >= lowNeed
     _eTrg  = _eDone and close > high[1] and close > open and close > _eE5
+    // for the CATCH BOTTOM row: age of the 60-day low, the price the day must
+    // close above, and how far price is under its 1-year high
+    _eAgo  = -ta.lowestbars(low, 60)
+    _eLvl  = _eDone ? math.max(high, _eE5) : math.max(high[1], _eE5)
+    _eDrop = _eHi > 0 ? (close / _eHi - 1) * 100 : na
     var float _ebLo = na
     var float _ebPx = na
     var int   _ebT  = na
@@ -650,9 +655,9 @@ f_dc() =>
         _ebN  := _eN
         _ebB  := bar_index
         _ebSt := 1
-    [_rsiD, _d50, _d200, _hs, _p, nz(_p[1]), nz(_p[2]), _brk, close, _rsiDL, _ebLo, _ebPx, _ebT, _ebN, _ebSt]
+    [_rsiD, _d50, _d200, _hs, _p, nz(_p[1]), nz(_p[2]), _brk, close, _rsiDL, _ebLo, _ebPx, _ebT, _ebN, _ebSt, _eN, _eLo60, _eAgo, _eLvl, _eDrop]
 
-[dRsi, dD50, dD200, dHist, dP0, dP1, dP2, dBrk, dClose, dRsiLo, ebLo, ebPx, ebT, ebN, ebSt] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[dRsi, dD50, dD200, dHist, dP0, dP1, dP2, dBrk, dClose, dRsiLo, ebLo, ebPx, ebT, ebN, ebSt, cbN, cbLow, cbAgo, cbLvl, cbDrop] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 
 // Monthly context, the same idea as the monthly MACD on the DXY idea chart.
 f_mo() =>
@@ -952,13 +957,14 @@ f_recSg(float _x, string _f) =>
 //  5 PATTERNS  candle, breakout, swing structure
 //  6 TOP / BOTTOM and the next level each way
 //  7 WHEN TO BUY: the stage-by-stage entry plan with trigger, stop and reward
-//  8 RECESSION: Sahm rule, jobless claims, yield curve, HY spread, AI capex, summary
+//  8 CATCH BOTTOM: the fast daily low signal, what it is waiting for, and the stop
+//  9 RECESSION: Sahm rule, jobless claims, yield curve, HY spread, AI capex, summary
 pPos = sPos == "Top Left" ? position.top_left : sPos == "Bottom Right" ? position.bottom_right : sPos == "Bottom Left" ? position.bottom_left : sPos == "Middle Right" ? position.middle_right : position.top_right
 pSz  = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.normal : size.small
 pBig = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.large : size.normal
 
 var box flBx = na
-var table sc = table.new(pPos, 2, 8, border_width = 1)
+var table sc = table.new(pPos, 2, 9, border_width = 1)
 
 f_cell(int _c, int _r, string _s, color _bg, color _tx) =>
     table.cell(sc, _c, _r, _s, text_color = _tx, bgcolor = _bg, text_halign = text.align_left, text_size = pSz)
@@ -1377,20 +1383,36 @@ if barstate.islast
             if f_bit(rBitsMe, _k)
                 _chA += (_chN == 0 ? "" : _chN % 4 == 0 ? "\n" : " · ") + array.get(rdrNm, _k)
                 _chN += 1
-    // the fast daily low signal, first line of this row while it is fresh
-    _ebOn   = lowOn and nz(ebSt) == 1 and not na(ebLo) and close > ebLo * 0.99
-    _ebNear = _ebOn and close <= ebLo * (1 + lowExt / 100)
-    _ebTx   = _ebNear ? "🎯 LOW SIGNAL (fails 2 of 3) — small buy (1/4), stop " + f_p(ebLo * 0.99) + " (" + f_pc((ebLo * 0.99 / close - 1) * 100) + ")\n"
-          : _ebOn ? "🎯 Low signal was at " + f_p(ebPx) + " (" + str.format_time(ebT, "dd MMM") + "), don't chase\n"
-          : lowOn and nz(ebSt) > 0 ? "🎯 Low signal failed, price broke that low\n"
-          : ""
-    _ebCol  = _ebNear and not _bpGo and not _bpHot
-    _bpBg = _ebCol ? color.new(#6a1b9a, 0) : _bpGo ? color.new(#00e676, 0) : _early ? color.new(#00838f, 0) : _bpHot ? color.new(#00e676, 0) : _lowRisk and _inZ ? _gB : _stg == 2 ? _gB : _stg == 1 ? _nB : _stg == 3 ? _aB : _rB
-    _bpTx = _ebCol ? color.white : _bpGo or _bpHot or (_stg == 3 and not _early and not _inZ) ? color.black : color.white
+    _bpBg = _bpGo ? color.new(#00e676, 0) : _early ? color.new(#00838f, 0) : _bpHot ? color.new(#00e676, 0) : _lowRisk and _inZ ? _gB : _stg == 2 ? _gB : _stg == 1 ? _nB : _stg == 3 ? _aB : _rB
+    _bpTx = _bpGo or _bpHot or (_stg == 3 and not _early and not _inZ) ? color.black : color.white
     f_cell(0, 6, "WHEN TO\nBUY", _bpBg, _bpTx)
-    f_cell(1, 6, _ebTx + _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\n✔ " + _chA), _bpBg, _bpTx)
+    f_cell(1, 6, _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\n✔ " + _chA), _bpBg, _bpTx)
 
-    // ROW 8 — RECESSION
+    // ROW 8 — CATCH BOTTOM (daily bars)
+    if lowOn
+        _cbUp   = na(cbLow) or cbLow <= 0 ? na : (close / cbLow - 1) * 100
+        _cbOn   = nz(ebSt) == 1 and not na(ebLo) and close > ebLo * 0.99
+        _cbBuy  = _cbOn and close <= ebLo * (1 + lowExt / 100)
+        _cbData = not na(cbDrop) and not na(_cbUp)
+        _cbSt   = _cbBuy ? 5 : not _cbData ? 0 : cbDrop > -20 ? 1 : cbAgo >= 10 ? 2 : _cbUp > lowExt ? 3 : cbN < lowNeed ? 4 : 6
+        _cbHead = _cbSt == 5 ? "🎯 LOW SIGNAL — small buy, 1/4 size"
+          : _cbSt == 6 ? "⚡ GET READY — needs a daily close above " + f_p(cbLvl)
+          : _cbSt == 4 ? "👁 NEAR A LOW — needs " + str.tostring(lowNeed) + " signs"
+          : _cbSt == 3 ? "⏳ TOO LATE — wait for a dip or a new low"
+          : _cbSt == 2 ? "– No fresh low"
+          : _cbSt == 1 ? "– No big fall, nothing to catch"
+          : "– not enough data"
+        _cbL2   = _cbSt == 5 ? "Stop " + f_p(ebLo * 0.99) + " (" + f_pc((ebLo * 0.99 / close - 1) * 100) + ") · fails 2 of 3"
+          : _cbSt == 6 ? "Then stop " + f_p(cbLow * 0.99) + " · fails 2 of 3"
+          : ""
+        _cbL3   = not _cbData ? "" : "Low " + f_p(cbLow) + " · " + str.tostring(cbAgo) + " days ago · now " + f_pc(_cbUp) + (_cbSt >= 3 ? " · signs " + str.tostring(cbN) + "/5" : "")
+        _cbL4   = _cbOn and not _cbBuy ? "Last signal: " + f_p(ebPx) + " on " + str.format_time(ebT, "dd MMM") + " (" + f_pc((close / ebPx - 1) * 100) + ")" : nz(ebSt) > 0 and not _cbOn ? "Last signal failed" : ""
+        _cbBg   = _cbSt == 5 ? color.new(#6a1b9a, 0) : _cbSt == 6 ? color.new(#00838f, 0) : _cbSt == 3 ? _aB : _nB
+        _cbTx   = _cbSt == 3 ? color.black : color.white
+        f_cell(0, 7, "CATCH\nBOTTOM", _cbBg, _cbTx)
+        f_cell(1, 7, _cbHead + (_cbL2 == "" ? "" : "\n" + _cbL2) + (_cbL3 == "" ? "" : "\n" + _cbL3) + (_cbL4 == "" ? "" : "\n" + _cbL4), _cbBg, _cbTx)
+
+    // ROW 9 — RECESSION
     if recOn
         _mSahm = f_recV(recSahm)
         _mUr   = f_recV(recUr)
@@ -1424,8 +1446,8 @@ if barstate.islast
         _lSum = "Risk " + _riskW + ": " + str.tostring(_nRed) + " red, " + str.tostring(_nAmb) + " amber of 5" + (_nMis > 0 ? ", " + str.tostring(_nMis) + " no data" : "")
         _rcBg  = _risk == 2 ? _rB : _risk == 1 ? _aB : _risk == 0 ? _gB : _nB
         _rcTx  = _risk == 1 ? color.black : color.white
-        f_cell(0, 7, "RECESSION\n" + _riskW, _rcBg, _rcTx)
-        f_cell(1, 7, _lSum + "\n" + _lSahm + "\n" + _lClm + "\n" + _lYc + "\n" + _lHy + "\n" + _lAi, _rcBg, _rcTx)
+        f_cell(0, 8, "RECESSION\n" + _riskW, _rcBg, _rcTx)
+        f_cell(1, 8, _lSum + "\n" + _lSahm + "\n" + _lClm + "\n" + _lYc + "\n" + _lHy + "\n" + _lAi, _rcBg, _rcTx)
 
     array.set(rMiss, 0, 0)
     array.clear(rSym)
@@ -1441,4 +1463,6 @@ alertcondition(mktConf and not mktConf[1], title = "Market follow-through day co
 alertcondition(dVerd == 1 and wVerd == 1, title = "Snapshot — Daily and Weekly both bullish", message = "{{ticker}}: Daily and Weekly both read BULLISH")
 alertcondition(dVerd == -1 and wVerd == -1, title = "Snapshot — Daily and Weekly both bearish", message = "{{ticker}}: Daily and Weekly both read BEARISH")
 alertcondition(rdrCross, title = "Bottom radar: probable bottom", message = "{{ticker}}: bottom radar reached the entry points, early entry with the stop under the low")
+cbReady = lowOn and nz(ebSt) != 1 and not na(cbDrop) and cbDrop <= -20 and cbAgo < 10 and cbLow > 0 and close <= cbLow * (1 + lowExt / 100) and cbN >= lowNeed
+alertcondition(cbReady and not cbReady[1], title = "Get ready: near a low", message = "{{ticker}}: near a fresh low with enough signs, now needs a strong daily close")
 alertcondition(ebNew, title = "Fast low signal", message = "{{ticker}}: fast low signal on the daily bars, small size only, stop just under the low")
