@@ -65,7 +65,9 @@ radarMin = input.int(9, "Points for an early entry", minval = 3, maxval = 21, to
 radarStrong = input.int(13, "Points for a confirmed bottom", minval = 4, maxval = 22, group = "C. Bottom radar")
 radarLate = input.float(30.0, "Too late once price is this % above the low", minval = 10.0, maxval = 100.0, step = 5.0, group = "C. Bottom radar")
 radarMk   = input.bool(true, "Mark the first week the radar reaches the entry points (BTM)", group = "C. Bottom radar")
-lowOn     = input.bool(true, "Fast low signal (LOW)", tooltip = "Reads daily bars, so it comes much closer to the low than the weekly radar, but about 2 of 3 signals fail. Tested on 20 US stocks 1990-2022 (closing prices) and 20 coins 2017-2026: the low held for 60 days about a third of the time. Use a small position and the stop.", group = "C. Bottom radar")
+bcOn      = input.bool(true, "Bottom + trend rule (BUY / ADD / EXIT)", tooltip = "BUY 1/2: after a 20%+ fall, the lowest close of 60 days has held for 8+ days, price bounced 8%, dipped without breaking the low, and closes over the last 5 closes. ADD 1/2: weekly close over the 50-day (10-week) average. EXIT: a close 3% under the low, or 25% under the highest close since the buy. Tested on daily closes of US stocks, 1985-2023, on data not used to choose the rule: 894 trades, 42% won, average win +90%, average loss -13.5%, low held 60 days 67% of the time. It did not beat buy and hold.", group = "C. Bottom radar")
+bcTrail   = input.float(25.0, "Bottom + trend: trailing stop (%)", minval = 5.0, maxval = 50.0, step = 1.0, tooltip = "25 was the best of the exits tested. Tighter stops cut the big winners.", group = "C. Bottom radar")
+lowOn     = input.bool(false, "Fast low signal (LOW)", tooltip = "Reads daily bars, so it comes much closer to the low than the weekly radar, but about 2 of 3 signals fail. Tested on 20 US stocks 1990-2022 (closing prices) and 20 coins 2017-2026: the low held for 60 days about a third of the time. Use a small position and the stop.", group = "C. Bottom radar")
 lowNeed   = input.int(3, "Fast low: clues needed (of 5)", minval = 1, maxval = 5, tooltip = "Oversold RSI, RSI holding up while price makes a new low, a volume surge, price 12% under its 50-day average, a buying candle. 4 gives fewer signals, but in testing they were not more reliable.", group = "C. Bottom radar")
 lowExt    = input.float(8.0, "Fast low: no signal once price is this % above the low", minval = 2.0, maxval = 20.0, step = 0.5, group = "C. Bottom radar")
 floorOn   = input.bool(true, "Likely floor zone (shaded box + panel line)", tooltip = "Collects support levels below price: Fibonacci 50 / 61.8 / 78.6 of the last advance, the 200-week average, the previous major bottoms, the channel rail and the 52 / 104 / 260-week lows. The zone where the most of them agree is the likely floor.", group = "C. Bottom radar")
@@ -655,9 +657,56 @@ f_dc() =>
         _ebN  := _eN
         _ebB  := bar_index
         _ebSt := 1
-    [_rsiD, _d50, _d200, _hs, _p, nz(_p[1]), nz(_p[2]), _brk, close, _rsiDL, _ebLo, _ebPx, _ebT, _ebN, _ebSt, _eN, _eLo60, _eAgo, _eLvl, _eDrop]
+    // BOTTOM + TREND rule. Closing prices and finished days only, so the script
+    // does exactly what was tested.
+    _tLL  = ta.lowest(close, 60)
+    _tHi  = ta.highest(close, 252)
+    _tAge = -ta.lowestbars(close, 60)
+    _tPk  = ta.highest(close, nz(_tAge) + 1)
+    _tH5  = ta.highest(close, 5)
+    _tL5  = ta.lowest(close, 5)
+    _tNW  = timeframe.change("W")
+    _tFal = not na(_tHi) and _tLL <= _tHi * 0.8
+    _tUp  = _tLL > 0 ? close / _tLL - 1 : na
+    _tE5  = _tFal and _tAge >= 8 and _tPk >= _tLL * 1.08 and _tUp <= 0.12 and _tL5 > _tLL * 1.01 and close > _tH5[1]
+    // the finished week is read on the first day of the next one
+    _tWOk = close[1] > _d50[1] and _tFal[1] and _tUp[1] <= 0.25
+    var bool _tWas = false
+    bool _tE6 = false
+    if _tNW
+        _tE6  := _tWOk and not _tWas
+        _tWas := close[1] > _d50[1]
+    var int   _tSt = 0
+    var float _tPx = na
+    var int   _tT  = na
+    var float _tLo = na
+    var float _tMx = na
+    var int   _tAd = na
+    var int   _tXT = na
+    var float _tXR = na
+    if _eDone
+        if _tSt == 1
+            _tMx := math.max(_tMx, close)
+            if close < math.max(_tLo, _tMx * (1 - bcTrail / 100))
+                _tSt := 0
+                _tXT := time
+                _tXR := (close / _tPx - 1) * 100
+            else if na(_tAd) and _tE6
+                _tAd := time
+        else if _tE5 or _tE6
+            _tSt := 1
+            _tPx := close
+            _tT  := time
+            _tLo := _tLL * 0.97
+            _tMx := close
+            _tAd := _tE6 ? time : na
+    _tStp = _tSt == 1 ? math.max(_tLo, _tMx * (1 - bcTrail / 100)) : _tLL * 0.97
+    _tLvl = _eDone ? _tH5 : _tH5[1]
+    // 0 no data, 1 no big fall, 2 low too fresh, 3 no bounce yet, 4 waiting for the turn, 5 waiting for the week, 6 too far
+    _tWt  = na(_tHi) or na(_tUp) ? 0 : not _tFal ? 1 : _tUp > 0.25 ? 6 : _tUp > 0.12 ? 5 : _tAge < 8 ? 2 : _tPk < _tLL * 1.08 ? 3 : 4
+    [_rsiD, _d50, _d200, _hs, _p, nz(_p[1]), nz(_p[2]), _brk, close, _rsiDL, _ebLo, _ebPx, _ebT, _ebN, _ebSt, _eN, _eLo60, _eAgo, _eLvl, _eDrop, _tSt, _tPx, _tT, _tStp, _tAd, _tXT, _tXR, _tWt, _tLvl, _tLL]
 
-[dRsi, dD50, dD200, dHist, dP0, dP1, dP2, dBrk, dClose, dRsiLo, ebLo, ebPx, ebT, ebN, ebSt, cbN, cbLow, cbAgo, cbLvl, cbDrop] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[dRsi, dD50, dD200, dHist, dP0, dP1, dP2, dBrk, dClose, dRsiLo, ebLo, ebPx, ebT, ebN, ebSt, cbN, cbLow, cbAgo, cbLvl, cbDrop, bcSt, bcPx, bcT, bcStop, bcAd, bcXT, bcXR, bcWt, bcLvl, bcLow] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 
 // Monthly context, the same idea as the monthly MACD on the DXY idea chart.
 f_mo() =>
@@ -768,6 +817,12 @@ if rdrCond and not na(botMe) and (na(mkLow) or botMe < mkLow * 0.97 or botMe > m
     rdrCross := true
     mkLow := botMe
 plotshape(radarMk and rdrCross, title = "Bottom radar entry (once per low)", style = shape.labelup, location = location.belowbar, color = color.new(#00838f, 0), textcolor = color.white, text = "BTM", size = size.tiny)
+bcBuy = bcOn and not na(bcT) and bcT != nz(bcT[1])
+bcAdd = bcOn and not na(bcAd) and bcAd != nz(bcAd[1]) and bcAd != bcT
+bcEx  = bcOn and not na(bcXT) and bcXT != nz(bcXT[1])
+plotshape(bcBuy, title = "Bottom rule: buy", style = shape.labelup, location = location.belowbar, color = color.new(#00c853, 0), textcolor = color.black, text = "BUY", size = size.tiny)
+plotshape(bcAdd, title = "Bottom rule: add", style = shape.labelup, location = location.belowbar, color = color.new(#2962ff, 0), textcolor = color.white, text = "ADD", size = size.tiny)
+plotshape(bcEx, title = "Bottom rule: exit", style = shape.labeldown, location = location.abovebar, color = color.new(#d50000, 0), textcolor = color.white, text = "EXIT", size = size.tiny)
 ebNew = lowOn and not na(ebT) and ebT != nz(ebT[1])
 plotshape(ebNew, title = "Fast low signal", style = shape.labelup, location = location.belowbar, color = color.new(#6a1b9a, 0), textcolor = color.white, text = "LOW", size = size.tiny)
 plotshape(mkOn and stgChg and stgN == 1, title = "Stage 1 begins", style = shape.labelup, location = location.belowbar, color = color.new(#455a64, 0), textcolor = color.white, text = "S1", size = size.tiny)
@@ -957,7 +1012,7 @@ f_recSg(float _x, string _f) =>
 //  5 PATTERNS  candle, breakout, swing structure
 //  6 TOP / BOTTOM and the next level each way
 //  7 WHEN TO BUY: the stage-by-stage entry plan with trigger, stop and reward
-//  8 CATCH BOTTOM: the fast daily low signal, what it is waiting for, and the stop
+//  8 CATCH BOTTOM: the bottom + trend rule: buy, add, hold with a trailing stop, exit
 //  9 RECESSION: Sahm rule, jobless claims, yield curve, HY spread, AI capex, summary
 pPos = sPos == "Top Left" ? position.top_left : sPos == "Bottom Right" ? position.bottom_right : sPos == "Bottom Left" ? position.bottom_left : sPos == "Middle Right" ? position.middle_right : position.top_right
 pSz  = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.normal : size.small
@@ -1388,29 +1443,32 @@ if barstate.islast
     f_cell(0, 6, "WHEN TO\nBUY", _bpBg, _bpTx)
     f_cell(1, 6, _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\n✔ " + _chA), _bpBg, _bpTx)
 
-    // ROW 8 — CATCH BOTTOM (daily bars)
-    if lowOn
-        _cbUp   = na(cbLow) or cbLow <= 0 ? na : (close / cbLow - 1) * 100
-        _cbOn   = nz(ebSt) == 1 and not na(ebLo) and close > ebLo * 0.99
-        _cbBuy  = _cbOn and close <= ebLo * (1 + lowExt / 100)
-        _cbData = not na(cbDrop) and not na(_cbUp)
-        _cbSt   = _cbBuy ? 5 : not _cbData ? 0 : cbDrop > -20 ? 1 : cbAgo >= 10 ? 2 : _cbUp > lowExt ? 3 : cbN < lowNeed ? 4 : 6
-        _cbHead = _cbSt == 5 ? "🎯 LOW SIGNAL — small buy, 1/4 size"
-          : _cbSt == 6 ? "⚡ GET READY — needs a daily close above " + f_p(cbLvl)
-          : _cbSt == 4 ? "👁 NEAR A LOW — needs " + str.tostring(lowNeed) + " signs"
-          : _cbSt == 3 ? "⏳ TOO LATE — wait for a dip or a new low"
-          : _cbSt == 2 ? "– No fresh low"
-          : _cbSt == 1 ? "– No big fall, nothing to catch"
+    // ROW 8 — CATCH BOTTOM: buy near the low, then hold the trend
+    if bcOn
+        _bcIn   = nz(bcSt) == 1 and not na(bcPx)
+        _bcNew  = _bcIn and close <= bcPx * 1.05 and timenow - bcT <= 10 * 86400000
+        _bcFull = _bcIn and not na(bcAd)
+        _bcHead = _bcNew ? "✅ BUY " + (_bcFull ? "FULL SIZE" : "HALF SIZE") + " — bottom signal"
+          : _bcIn ? "► HOLD THE TREND — don't sell yet"
+          : nz(bcWt) == 4 ? "⚡ GET READY — needs a daily close above " + f_p(bcLvl)
+          : nz(bcWt) == 5 ? "⏳ WAIT — for a dip to " + f_p(bcLow * 1.12) + " or a weekly close above " + f_p(dD50)
+          : nz(bcWt) == 6 ? "⏳ TOO FAR from the low — wait"
+          : nz(bcWt) == 3 ? "👁 LOW HOLDING — needs an 8% bounce, to " + f_p(bcLow * 1.08)
+          : nz(bcWt) == 2 ? "👁 NEW LOW — wait, it must hold 8 days"
+          : nz(bcWt) == 1 ? "– No big fall, nothing to catch"
           : "– not enough data"
-        _cbL2   = _cbSt == 5 ? "Stop " + f_p(ebLo * 0.99) + " (" + f_pc((ebLo * 0.99 / close - 1) * 100) + ") · fails 2 of 3"
-          : _cbSt == 6 ? "Then stop " + f_p(cbLow * 0.99) + " · fails 2 of 3"
+        _bcL2   = _bcIn ? "Signal " + f_p(bcPx) + " on " + str.format_time(bcT, "dd MMM yy") + " · now " + f_pc((close / bcPx - 1) * 100)
+          : nz(bcWt) >= 2 ? "Lowest close " + f_p(bcLow) + " · now " + f_pc((close / bcLow - 1) * 100)
           : ""
-        _cbL3   = not _cbData ? "" : "Low " + f_p(cbLow) + " · " + str.tostring(cbAgo) + " days ago · now " + f_pc(_cbUp) + (_cbSt >= 3 ? " · signs " + str.tostring(cbN) + "/5" : "")
-        _cbL4   = _cbOn and not _cbBuy ? "Last signal: " + f_p(ebPx) + " on " + str.format_time(ebT, "dd MMM") + " (" + f_pc((close / ebPx - 1) * 100) + ")" : nz(ebSt) > 0 and not _cbOn ? "Last signal failed" : ""
-        _cbBg   = _cbSt == 5 ? color.new(#6a1b9a, 0) : _cbSt == 6 ? color.new(#00838f, 0) : _cbSt == 3 ? _aB : _nB
-        _cbTx   = _cbSt == 3 ? color.black : color.white
-        f_cell(0, 7, "CATCH\nBOTTOM", _cbBg, _cbTx)
-        f_cell(1, 7, _cbHead + (_cbL2 == "" ? "" : "\n" + _cbL2) + (_cbL3 == "" ? "" : "\n" + _cbL3) + (_cbL4 == "" ? "" : "\n" + _cbL4), _cbBg, _cbTx)
+        _bcL3   = _bcIn ? "Exit: daily close below " + f_p(bcStop) + " (" + f_pc((bcStop / close - 1) * 100) + ")"
+          : nz(bcWt) == 4 or nz(bcWt) == 5 ? "Then stop " + f_p(bcStop)
+          : ""
+        _bcL4   = _bcIn and not _bcFull ? "Add half: weekly close above " + f_p(dD50) : not _bcIn and not na(bcXR) ? "Last trade " + f_pc(bcXR) + ", closed " + str.format_time(bcXT, "dd MMM yy") : ""
+        _bcL5   = lowOn and nz(ebSt) == 1 and not na(ebT) ? "Early LOW hint " + f_p(ebPx) + " on " + str.format_time(ebT, "dd MMM") + " (fails 2 of 3)" : ""
+        _bcBg   = _bcNew ? color.new(#00c853, 0) : _bcIn ? _gB : nz(bcWt) == 4 ? color.new(#00838f, 0) : nz(bcWt) >= 5 ? _aB : _nB
+        _bcTx   = _bcNew or (not _bcIn and nz(bcWt) >= 5) ? color.black : color.white
+        f_cell(0, 7, "CATCH\nBOTTOM", _bcBg, _bcTx)
+        f_cell(1, 7, _bcHead + (_bcL2 == "" ? "" : "\n" + _bcL2) + (_bcL3 == "" ? "" : "\n" + _bcL3) + (_bcL4 == "" ? "" : "\n" + _bcL4) + (_bcL5 == "" ? "" : "\n" + _bcL5), _bcBg, _bcTx)
 
     // ROW 9 — RECESSION
     if recOn
@@ -1466,3 +1524,6 @@ alertcondition(rdrCross, title = "Bottom radar: probable bottom", message = "{{t
 cbReady = lowOn and nz(ebSt) != 1 and not na(cbDrop) and cbDrop <= -20 and cbAgo < 10 and cbLow > 0 and close <= cbLow * (1 + lowExt / 100) and cbN >= lowNeed
 alertcondition(cbReady and not cbReady[1], title = "Get ready: near a low", message = "{{ticker}}: near a fresh low with enough signs, now needs a strong daily close")
 alertcondition(ebNew, title = "Fast low signal", message = "{{ticker}}: fast low signal on the daily bars, small size only, stop just under the low")
+alertcondition(bcBuy, title = "Bottom rule: BUY", message = "{{ticker}}: bottom + trend rule gave a buy, see the panel for size and stop")
+alertcondition(bcAdd, title = "Bottom rule: ADD", message = "{{ticker}}: weekly confirmation, add the second half")
+alertcondition(bcEx, title = "Bottom rule: EXIT", message = "{{ticker}}: closed below the trailing stop, exit")
