@@ -710,6 +710,154 @@ f_dc() =>
 
 [dRsi, dD50, dD200, dHist, dP0, dP1, dP2, dBrk, dClose, dRsiLo, ebLo, ebPx, ebT, ebN, ebSt, cbN, cbLow, cbAgo, cbLvl, cbDrop, bcSt, bcPx, bcT, bcStop, bcAd, bcXT, bcXR, bcWt, bcLvl, bcLow] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 
+// LINES and PATTERNS for one timeframe. The same code runs on daily and weekly
+// bars; _mid is the middle average (50 on daily, 30 on weekly). An object, so
+// these two requests add nothing to the tuple count.
+type snapPt
+    float px
+    float e9
+    float e21
+    float mid
+    float l200
+    float slpM
+    float slpL
+    int   tDn
+    int   tUp
+    int   lnB
+    int   lnN
+    int   pat
+    int   patT
+    int   cB
+    int   cS
+    int   brk
+    int   sw
+    int   shk
+
+f_vote(float _a, float _b) =>
+    na(_a) or na(_b) ? 0 : _a > _b ? 1 : -1
+
+f_snap(int _mid) =>
+    _done = time_close <= timenow
+    // averages
+    _e9  = ta.ema(close, 9)
+    _e21 = ta.ema(close, 21)
+    _m   = ta.sma(close, _mid)
+    _l   = ta.sma(close, 200)
+    _sM  = _m - _m[5]
+    _sL  = _l - _l[10]
+    // trendlines: the last two falling tops, the last two rising bottoms
+    _ph  = ta.pivothigh(high, 5, 5)
+    _pl  = ta.pivotlow(low, 5, 5)
+    _h1  = ta.valuewhen(not na(_ph), high[5], 0)
+    _h0  = ta.valuewhen(not na(_ph), high[5], 1)
+    _hi1 = ta.valuewhen(not na(_ph), bar_index - 5, 0)
+    _hi0 = ta.valuewhen(not na(_ph), bar_index - 5, 1)
+    _l1  = ta.valuewhen(not na(_pl), low[5], 0)
+    _l0  = ta.valuewhen(not na(_pl), low[5], 1)
+    _li1 = ta.valuewhen(not na(_pl), bar_index - 5, 0)
+    _li0 = ta.valuewhen(not na(_pl), bar_index - 5, 1)
+    _dnL = not na(_h0) and _h1 < _h0 and _hi1 > _hi0 ? _h1 + (_h1 - _h0) / (_hi1 - _hi0) * (bar_index - _hi1) : na
+    _upL = not na(_l0) and _l1 > _l0 and _li1 > _li0 ? _l1 + (_l1 - _l0) / (_li1 - _li0) * (bar_index - _li1) : na
+    _tDn = f_vote(close, _dnL)
+    _tUp = f_vote(close, _upL)
+    // ten line checks: 4 averages, 2 crosses, 2 slopes, 2 trendlines
+    _v1  = f_vote(close, _e9)
+    _v2  = f_vote(close, _e21)
+    _v3  = f_vote(close, _m)
+    _v4  = f_vote(close, _l)
+    _v5  = f_vote(_e9, _e21)
+    _v6  = f_vote(_m, _l)
+    _v7  = f_vote(_sM, 0)
+    _v8  = f_vote(_sL, 0)
+    _sum = _v1 + _v2 + _v3 + _v4 + _v5 + _v6 + _v7 + _v8 + _tDn + _tUp
+    _cnt = math.abs(_v1) + math.abs(_v2) + math.abs(_v3) + math.abs(_v4) + math.abs(_v5) + math.abs(_v6) + math.abs(_v7) + math.abs(_v8) + math.abs(_tDn) + math.abs(_tUp)
+    _bul = int((_cnt + _sum) / 2)
+    // candles
+    _d20 = ta.sma(close, 20)
+    _atr = ta.atr(14)
+    _b   = math.abs(close - open)
+    _b1  = math.abs(close[1] - open[1])
+    _b2  = math.abs(close[2] - open[2])
+    _r   = high - low
+    _lw  = math.min(open, close) - low
+    _uw  = high - math.max(open, close)
+    _up  = close > open
+    _dn  = close < open
+    _up1 = close[1] > open[1]
+    _dn1 = close[1] < open[1]
+    _lo  = not na(_d20) and close < _d20
+    _hi  = not na(_d20) and close > _d20
+    _shL = _r > 0 and _b > 0 and _lw >= 2 * _b and _uw <= 0.5 * _b
+    _shU = _r > 0 and _b > 0 and _uw >= 2 * _b and _lw <= 0.5 * _b
+    _dj  = _r > 0 and _b <= 0.1 * _r
+    _ins = _b1 > 0 and _b < 0.6 * _b1 and math.max(open, close) <= math.max(open[1], close[1]) and math.min(open, close) >= math.min(open[1], close[1])
+    _hB  = _ins and _dn1 and _up
+    _hS  = _ins and _up1 and _dn
+    _hB1 = _hB ? 1 : 0
+    _hS1 = _hS ? 1 : 0
+    _big = not na(_atr) and _r >= 1.2 * _atr and _b >= 0.85 * _r
+    _p = 0
+    if _up and _dn1 and close >= open[1] and open <= close[1] and _b > _b1
+        _p := 1
+    else if _dn and _up1 and open >= close[1] and close <= open[1] and _b > _b1
+        _p := -1
+    else if close[2] < open[2] and _b1 < 0.5 * _b2 and _up and close > (open[2] + close[2]) / 2
+        _p := 3
+    else if close[2] > open[2] and _b1 < 0.5 * _b2 and _dn and close < (open[2] + close[2]) / 2
+        _p := -3
+    else if _up and _up1 and close[2] > open[2] and close > close[1] and close[1] > close[2] and open > open[1] and open[1] > open[2]
+        _p := 5
+    else if _dn and _dn1 and close[2] < open[2] and close < close[1] and close[1] < close[2] and open < open[1] and open[1] < open[2]
+        _p := -5
+    else if nz(_hB1[1]) == 1 and _up and close > open[2]
+        _p := 8
+    else if nz(_hS1[1]) == 1 and _dn and close < open[2]
+        _p := -8
+    else if _dn1 and _up and open <= close[1] and close > (open[1] + close[1]) / 2 and close < open[1]
+        _p := 4
+    else if _up1 and _dn and open >= close[1] and close < (open[1] + close[1]) / 2 and close > open[1]
+        _p := -4
+    else if _dj and _lw >= 0.6 * _r and _lo
+        _p := 6
+    else if _dj and _uw >= 0.6 * _r and _hi
+        _p := -6
+    else if _shL and _lo
+        _p := 2
+    else if _shU and _hi
+        _p := -2
+    else if _shU and _lo
+        _p := 7
+    else if _shL and _hi
+        _p := -7
+    else if _dn1 and _up and _lo and math.abs(low - low[1]) <= 0.05 * _atr
+        _p := 9
+    else if _up1 and _dn and _hi and math.abs(high - high[1]) <= 0.05 * _atr
+        _p := -9
+    else if _hB and _lo
+        _p := 10
+    else if _hS and _hi
+        _p := -10
+    else if _big
+        _p := _up ? 11 : -11
+    _pC  = ta.valuewhen(_p != 0, _p, 0)
+    _pT  = ta.valuewhen(_p != 0, time, 0)
+    _pA  = ta.barssince(_p != 0)
+    _pN  = not na(_pA) and _pA <= 4 ? _pC : 0
+    _nB  = int(math.sum(_p > 0 ? 1 : 0, 5))
+    _nS  = int(math.sum(_p < 0 ? 1 : 0, 5))
+    // breakout, highs and lows, shakeout (dips under the 20-bar low, closes back over it)
+    _bH  = ta.highest(high, patLook)[1]
+    _bL  = ta.lowest(low, patLook)[1]
+    _bk  = close > _bH ? 1 : close < _bL ? -1 : 0
+    _hl  = na(_h0) or na(_l0) ? 0 : _h1 > _h0 and _l1 > _l0 ? 1 : _h1 < _h0 and _l1 < _l0 ? -1 : 0
+    _sL2 = ta.lowest(low, 20)[1]
+    _shA = ta.barssince(low < _sL2 and close > _sL2)
+    // Averages use the live price. Candles only count once the bar is finished.
+    snapPt.new(close, _e9, _e21, _m, _l, _sM, _sL, _tDn, _tUp, _bul, _cnt, _done ? _pN : _pN[1], _done ? _pT : _pT[1], _done ? _nB : _nB[1], _done ? _nS : _nS[1], _done ? _bk : _bk[1], _done ? _hl : _hl[1], _done ? _shA : _shA[1])
+
+snapD = request.security(syminfo.tickerid, "D", f_snap(50), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+snapW = request.security(syminfo.tickerid, "W", f_snap(30), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+
 // Monthly context, the same idea as the monthly MACD on the DXY idea chart.
 f_mo() =>
     [_ml, _sl, _hs] = ta.macd(close, 12, 26, 9)
@@ -1010,8 +1158,8 @@ f_recSg(float _x, string _f) =>
 //  1 STAGE     the stage, the action, the evidence and what to do next
 //  2 VERDICT   buy / hold / watch / protect / avoid, RSI, VIX, P/E, Daily / Weekly / Monthly
 //  3 MARKET    GO / WAIT / CASH, stage counts for the list, who reads BUY
-//  4 LINES     price against the 30W, 200W, 200D and 50D
-//  5 PATTERNS  candle, breakout, swing structure
+//  4 LINES     daily and weekly verdict from averages, crosses, slopes and trendlines
+//  5 PATTERNS  daily and weekly verdict from candles, breakout, swing structure
 //  6 TOP / BOTTOM and the next level each way
 //  7 WHEN TO BUY: the stage-by-stage entry plan with trigger, stop and reward
 //  8 CATCH BOTTOM: the bottom + trend rule: buy, add, hold with a trailing stop, exit
@@ -1032,10 +1180,25 @@ f_cellB(int _c, int _r, string _s, color _bg, color _tx) =>
 var array<string> rdrNm = array.from("Panic selling", "RSI turning up", "Selling weaker", "Buy candle", "Back in band", "Stoch turning up", "Above 10W avg", "Trend improving", "More buying", "Far below avg", "Low holding", "Downtrend fading", "Money coming in", "False breakdown", "Sellers drying up", "Low retested", "Doji", "Above 9W avg", "9W above 21W", "Higher low", "Broke last high", "Broke trendline")
 
 f_pat(int _c) =>
-    _c == 1 ? "Bullish engulfing" : _c == 2 ? "Hammer" : _c == 3 ? "Morning star" : _c == -1 ? "Bearish engulfing" : _c == -2 ? "Shooting star" : _c == -3 ? "Evening star" : _c == 4 ? "Piercing line" : _c == -4 ? "Dark cloud cover" : _c == 5 ? "Three white soldiers" : _c == -5 ? "Three black crows" : _c == 6 ? "Dragonfly doji" : _c == -6 ? "Gravestone doji" : ""
+    _c == 1 ? "Bullish engulfing" : _c == 2 ? "Hammer" : _c == 3 ? "Morning star" : _c == -1 ? "Bearish engulfing" : _c == -2 ? "Shooting star" : _c == -3 ? "Evening star" : _c == 4 ? "Piercing line" : _c == -4 ? "Dark cloud cover" : _c == 5 ? "Three white soldiers" : _c == -5 ? "Three black crows" : _c == 6 ? "Dragonfly doji" : _c == -6 ? "Gravestone doji" : _c == 7 ? "Inverted hammer" : _c == -7 ? "Hanging man" : _c == 8 ? "Three inside up" : _c == -8 ? "Three inside down" : _c == 9 ? "Tweezer bottom" : _c == -9 ? "Tweezer top" : _c == 10 ? "Bullish harami" : _c == -10 ? "Bearish harami" : _c == 11 ? "Strong up candle" : _c == -11 ? "Strong down candle" : ""
 
 f_tick(bool _a, float _x) =>
     na(_x) ? "–" : _a ? "✔" : "✘"
+
+// 1 bullish (70%+ of the line checks), -1 bearish (30% or less), 0 mixed
+f_lnV(int _b, int _n) =>
+    _n == 0 ? 0 : _b >= 0.7 * _n ? 1 : _b <= 0.3 * _n ? -1 : 0
+
+f_bb(int _v) =>
+    _v == 1 ? "✅ BULLISH" : _v == -1 ? "⛔ BEARISH" : "◷ MIXED"
+
+f_trl(int _dnv, int _upv) =>
+    _a = _dnv == 1 ? "broke falling trendline ✔" : _dnv == -1 ? "under falling trendline ✘" : ""
+    _b = _upv == 1 ? "above rising trendline ✔" : _upv == -1 ? "lost rising trendline ✘" : ""
+    _a == "" and _b == "" ? "no trendline" : _a == "" ? _b : _b == "" ? _a : _a + ", " + _b
+
+f_sgn(int _x) =>
+    _x > 0 ? 1 : _x < 0 ? -1 : 0
 
 f_vw(int _v) =>
     na(_v) ? "n/a" : _v == 1 ? "✅ up" : _v == -1 ? "⛔ down" : "◷ mixed"
@@ -1252,6 +1415,21 @@ if barstate.islast
           : _stg == 2 and not na(slp0Me) and slp0Me > flatPct and slpMe < slp0Me * 0.5 ? "The rise is slowing"
           : ""
     _r1 = f_stName(_stg) + " → " + f_stAct(_stg) + "\n" + _maLine + "\nHighs/lows " + _swShort + " · " + _volTxt + " · " + _rsTxt + "\n" + _g1 + (_note == "" ? "" : "\n◆ " + _note)
+    // the daily averages won back, and the five breakout signs
+    snapPt _sxD = na(snapD) ? snapPt.new() : snapD
+    snapPt _sxW = na(snapW) ? snapPt.new() : snapW
+    _sx9  = not na(_sxD.e9) and _sxD.px > _sxD.e9
+    _sx21 = not na(_sxD.e21) and _sxD.px > _sxD.e21
+    _sx50 = not na(_sxD.mid) and _sxD.px > _sxD.mid
+    _sx20 = not na(_sxD.l200) and _sxD.px > _sxD.l200
+    _sxN  = (_sx9 ? 1 : 0) + (_sx21 ? 1 : 0) + (_sx50 ? 1 : 0) + (_sx20 ? 1 : 0)
+    _sxK  = (na(_sxD.e9) ? 0 : 1) + (na(_sxD.e21) ? 0 : 1) + (na(_sxD.mid) ? 0 : 1) + (na(_sxD.l200) ? 0 : 1)
+    _sxM  = not na(_sxD.e9) and not _sx9 ? "9-day" : not na(_sxD.e21) and not _sx21 ? "21-day" : not na(_sxD.mid) and not _sx50 ? "50-day" : "200-day"
+    _sxRc = _sxK == 0 ? "" : "\nReclaim: 9 EMA " + f_tick(_sx9, _sxD.e9) + " · 21 EMA " + f_tick(_sx21, _sxD.e21) + " · 50 SMA " + f_tick(_sx50, _sxD.mid) + " · 200 SMA " + f_tick(_sx20, _sxD.l200) + " (" + str.tostring(_sxN) + " of " + str.tostring(_sxK) + ")" + (_sxN == _sxK ? " — all back" : _sxN == 0 ? " — none yet" : _sxK - _sxN == 1 ? " — only the " + _sxM + " is left" : "")
+    _sxBo = (not na(m30Me) and pxMe > m30Me ? 1 : 0) + (not na(slpMe) and slpMe > flatPct ? 1 : 0) + (nz(_sxW.brk) == 1 ? 1 : 0) + (not na(vxMe) and vxMe >= brkVol ? 1 : 0) + (not na(_rsD) and _rsD > 0 ? 1 : 0)
+    _sxSh = na(_sxD.shk) or _sxD.shk > 10 ? "no shakeout" : "shakeout " + (_sxD.shk == 0 ? "on the last bar" : str.tostring(_sxD.shk) + "d ago")
+    _sx2h = na(_sxD.l200) ? "" : "200-day " + f_p(_sxD.l200) + (_sx20 ? " ▲ above" : " ▼ below") + (na(_sxD.slpL) ? "" : _sxD.slpL > 0 ? ", rising" : ", falling") + " · "
+    _r1 := _r1 + "\n" + _sx2h + "Stage 2 breakout " + str.tostring(_sxBo) + " of 5 · " + _sxSh + _sxRc
     f_cellB(0, 0, "STAGE " + (_stg == 0 ? "–" : str.tostring(_stg)) + "\n" + syminfo.ticker, _stBg, _stTx)
     f_cell(1, 0, _r1, _stBg, _stTx)
 
@@ -1300,30 +1478,31 @@ if barstate.islast
         _qA200d = not na(dD200) and not na(dClose) and dClose > dD200
         _qA50d  = not na(dD50) and not na(dClose) and dClose > dD50
         _qAvl   = (na(m30Me) ? 0 : 1) + (na(w200) ? 0 : 1) + (na(dD200) ? 0 : 1) + (na(dD50) ? 0 : 1)
-        _qAbv   = (_qA30 ? 1 : 0) + (_qA200w ? 1 : 0) + (_qA200d ? 1 : 0) + (_qA50d ? 1 : 0)
-        _qLnV   = _qAvl == 0 ? 0 : _qAbv == _qAvl ? 1 : _qAbv == 0 ? -1 : 0
         _qCross = na(dD50) or na(dD200) ? "" : dD50 > dD200 ? " · 50D above 200D" : " · 50D below 200D"
-        _lnWord = _qAvl == 0 ? "n/a" : _qLnV == 1 ? "✅ BULLISH" : _qLnV == -1 ? "⛔ BEARISH" : "◷ MIXED"
-        _lnBg = _qAvl == 0 ? _nB : _qLnV == 1 ? _gB : _qLnV == -1 ? _rB : _aB
+        _sxLD = f_lnV(nz(_sxD.lnB), nz(_sxD.lnN))
+        _sxLW = f_lnV(nz(_sxW.lnB), nz(_sxW.lnN))
+        _lnBg = _qAvl == 0 ? _nB : _sxLD == 1 and _sxLW == 1 ? _gB : _sxLD == -1 and _sxLW == -1 ? _rB : _aB
         _lnTx = _lnBg == _aB ? color.black : color.white
-        f_cell(0, 3, "PRICE ABOVE\nAVERAGES?", _lnBg, _lnTx)
-        f_cell(1, 3, _lnWord + _qCross + "\n30W " + f_tick(_qA30, m30Me) + "  200W " + f_tick(_qA200w, w200) + "  200D " + f_tick(_qA200d, dD200) + "  50D " + f_tick(_qA50d, dD50), _lnBg, _lnTx)
+        _sxL1 = "DAY " + f_bb(_sxLD) + " " + str.tostring(nz(_sxD.lnB)) + "/" + str.tostring(nz(_sxD.lnN)) + " · WEEK " + f_bb(_sxLW) + " " + str.tostring(nz(_sxW.lnB)) + "/" + str.tostring(nz(_sxW.lnN))
+        _sxL2 = "Day: 9 " + f_tick(_sx9, _sxD.e9) + " 21 " + f_tick(_sx21, _sxD.e21) + " 50 " + f_tick(_qA50d, dD50) + " 200 " + f_tick(_qA200d, dD200) + _qCross + "\n" + f_trl(nz(_sxD.tDn), nz(_sxD.tUp))
+        _sxL3 = "Week: 9 " + f_tick(_sxW.px > _sxW.e9, _sxW.e9) + " 21 " + f_tick(_sxW.px > _sxW.e21, _sxW.e21) + " 30 " + f_tick(_qA30, m30Me) + " 200 " + f_tick(_qA200w, w200) + (na(_sxW.slpM) ? "" : _sxW.slpM > 0 ? " · 30W rising" : " · 30W falling") + "\n" + f_trl(nz(_sxW.tDn), nz(_sxW.tUp))
+        f_cell(0, 3, "LINES", _lnBg, _lnTx)
+        f_cell(1, 3, _sxL1 + "\n" + _sxL2 + "\n" + _sxL3, _lnBg, _lnTx)
 
         // ROW 5 — PATTERNS (the swings are the very ones the stage row quotes)
-        _qPc  = not na(dP0) and dP0 != 0 ? dP0 : nz(dP1) != 0 ? nz(dP1) : nz(dP2)
-        _qAge = not na(dP0) and dP0 != 0 ? "today" : nz(dP1) != 0 ? "1d ago" : "2d ago"
-        _qCs  = _qPc > 0 ? 1 : _qPc < 0 ? -1 : 0
-        _qBk  = na(dBrk) ? 0 : dBrk
-        _qSt  = swMe == 2 ? 1 : swMe < 0 ? -1 : 0
-        _qPs  = _qCs + _qBk + _qSt
-        _pt1 = _qPc != 0 ? f_pat(_qPc) + " (" + _qAge + ")" : "no candle signal"
-        _pt2 = _qBk == 1 ? "new " + str.tostring(patLook) + "-day high" : _qBk == -1 ? "new " + str.tostring(patLook) + "-day low" : "no breakout"
+        // each timeframe: candles of the last 5 finished bars + breakout + highs and lows
+        _sxPD = f_sgn(f_sgn(nz(_sxD.cB) - nz(_sxD.cS)) + nz(_sxD.brk) + nz(_sxD.sw))
+        _sxPW = f_sgn(f_sgn(nz(_sxW.cB) - nz(_sxW.cS)) + nz(_sxW.brk) + (swMe == 2 ? 1 : swMe < 0 ? -1 : 0))
+        _sxCD = nz(_sxD.pat) == 0 ? "no candle signal" : f_pat(_sxD.pat) + " (" + str.format_time(_sxD.patT, "dd MMM", syminfo.timezone) + ")"
+        _sxCW = nz(_sxW.pat) == 0 ? "no candle signal" : f_pat(_sxW.pat) + " (week of " + str.format_time(_sxW.patT, "dd MMM", syminfo.timezone) + ")"
+        _sxBD = nz(_sxD.brk) == 1 ? "new " + str.tostring(patLook) + "-day high" : nz(_sxD.brk) == -1 ? "new " + str.tostring(patLook) + "-day low" : "no breakout"
+        _sxBW = nz(_sxW.brk) == 1 ? "new " + str.tostring(patLook) + "-week high" : nz(_sxW.brk) == -1 ? "new " + str.tostring(patLook) + "-week low" : "no breakout"
+        _sxSD = nz(_sxD.sw) == 1 ? "rising ✔" : nz(_sxD.sw) == -1 ? "falling ✘" : "mixed"
         _pt3 = "highs/lows " + (swMe == -1 ? "weakening, lost " + str.tostring(retMe, "#") + "% of the rise ✘" : _swShort)
-        _pWord = _qPs >= 1 ? "✅ BULLISH" : _qPs <= -1 ? "⛔ BEARISH" : "◷ NEUTRAL"
-        _pBg = _qPs >= 1 ? _gB : _qPs <= -1 ? _rB : _aB
+        _pBg = _sxPD == 1 and _sxPW == 1 ? _gB : _sxPD == -1 and _sxPW == -1 ? _rB : _aB
         _pTx = _pBg == _aB ? color.black : color.white
         f_cell(0, 4, "PATTERNS", _pBg, _pTx)
-        f_cell(1, 4, _pWord + " · " + _pt3 + "\n" + _pt1 + " · " + _pt2, _pBg, _pTx)
+        f_cell(1, 4, "DAY " + f_bb(_sxPD) + " · WEEK " + f_bb(_sxPW) + "\nDay: " + _sxCD + " · candles " + str.tostring(nz(_sxD.cB)) + " up, " + str.tostring(nz(_sxD.cS)) + " down\n" + _sxBD + " · highs/lows " + _sxSD + "\nWeek: " + _sxCW + " · candles " + str.tostring(nz(_sxW.cB)) + " up, " + str.tostring(nz(_sxW.cS)) + " down\n" + _sxBW + " · " + _pt3, _pBg, _pTx)
 
     // ROW 6 — TOP, BOTTOM and the next level each way
     float _up1 = na
