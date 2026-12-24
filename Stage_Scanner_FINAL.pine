@@ -335,7 +335,8 @@ f_core() =>
         if high >= _hx
             _hx := high
             _hxT := time
-        else if low <= _hx * (1 - _thr / 100)
+        // breaking the last major bottom ends the upswing, whatever its size
+        else if low <= _hx * (1 - _thr / 100) or (not na(_B1) and low < _B1)
             _T0 := _T1
             _T0t := _T1t
             _T1 := _hx
@@ -347,7 +348,7 @@ f_core() =>
         if low <= _lx
             _lx := low
             _lxT := time
-        else if high >= _lx * (1 + _thr / 100)
+        else if high >= _lx * (1 + _thr / 100) or (not na(_T1) and high > _T1)
             _B0 := _B1
             _B0t := _B1t
             _B1 := _lx
@@ -1237,7 +1238,7 @@ if barstate.islast
     _vsMa = na(m30Me) or m30Me <= 0 ? na : (pxMe / m30Me - 1) * 100
     _maLine = "Price " + f_pc(_vsMa) + " vs 30W avg " + f_p(m30Me) + " (" + _slpWord + ")"
     _swShort = swMe == 2 ? "rising ✔" : swMe == -2 ? "falling ✘" : swMe == -1 ? "weakening ✘" : "mixed"
-    _volTxt = na(vxMe) ? "Volume n/a" : "Volume last week " + str.tostring(vxMe, "#.#") + "×" + (na(volMe) ? "" : " (" + str.tostring(volMe, format.volume) + ")")
+    _volTxt = na(vxMe) ? "Volume n/a" : "Volume, last full week " + str.tostring(vxMe, "#.#") + "×" + (na(volMe) ? "" : " (" + str.tostring(volMe, format.volume) + ")")
     _rsTxt = isBench ? "is the benchmark" : na(_rsD) ? "vs " + f_label(benchPick) + " n/a" : "vs " + f_label(benchPick) + " " + f_pc(_rsD) + (_rsD > 0 ? " ✔" : " ✘")
     _g1 = _stg == 0 ? "Needs " + str.tostring(maLen + slopeW) + " weeks of data"
           : _stg == 1 ? "Stage 2 starts when the 30W avg turns up"
@@ -1288,7 +1289,7 @@ if barstate.islast
     _mWord = mktConf ? "✅ GO" : mktAtt or mktDft ? "◷ WAIT" : "⛔ CASH"
     _mShort = mktConf ? "uptrend confirmed " + (bFtd == 0 ? "today" : str.tostring(bFtd) + "d ago") : mktDft ? "no strong up day yet" : mktAtt ? "rally day " + str.tostring(bAtt) + ", needs a strong up day" : "market is falling"
     _mNote = not mktUnd ? "" : "\n" + f_label(benchPick) + " is below its 50D avg"
-    _r3 = _mWord + " — " + _mShort + _mNote + "\nStage 1: " + str.tostring(_c1) + " · 2: " + str.tostring(_c2) + " · 3: " + str.tostring(_c3) + " · 4: " + str.tostring(_c4) + " (of " + str.tostring(_n) + ")\n✅ " + str.tostring(_cB) + " buy · ► " + str.tostring(_cH) + " hold · 👁 " + str.tostring(_cW) + " watch" + (_buyNames == "" ? "" : "\nBUY: " + _buyNames + (_cB > _buyShown ? " +" + str.tostring(_cB - _buyShown) : "")) + (array.get(rMiss, 0) > 0 ? "\n⚠ " + str.tostring(array.get(rMiss, 0)) + " symbols not found" : "")
+    _r3 = _mWord + " — " + _mShort + _mNote + "\nStage 1: " + str.tostring(_c1) + " · 2: " + str.tostring(_c2) + " · 3: " + str.tostring(_c3) + " · 4: " + str.tostring(_c4) + " (of " + str.tostring(_n) + ")\n✅ " + str.tostring(_cB) + (ftdOn and not mktConf ? " ready, wait for market" : " buy") + " · ► " + str.tostring(_cH) + " hold · 👁 " + str.tostring(_cW) + " watch" + (_buyNames == "" ? "" : (ftdOn and not mktConf ? "\nREADY: " : "\nBUY: ") + _buyNames + (_cB > _buyShown ? " +" + str.tostring(_cB - _buyShown) : "")) + (array.get(rMiss, 0) > 0 ? "\n⚠ " + str.tostring(array.get(rMiss, 0)) + " symbols not found" : "")
     f_cell(0, 2, "★ MARKET\n" + f_label(benchPick) + " · " + _mName, _mBg, _mTx)
     f_cell(1, 2, _r3, _mBg, _mTx)
 
