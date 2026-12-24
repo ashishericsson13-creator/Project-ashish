@@ -517,8 +517,10 @@ f_stName(int _s) =>
 f_stAct(int _s) =>
     _s == 1 ? "WATCH" : _s == 2 ? "BUY" : _s == 3 ? "PROTECT" : _s == 4 ? "AVOID" : "-"
 
+midCol = input.color(#4a4e78, "Panel colour for wait / mixed / Stage 3", tooltip = "Used with white text, so pick a dark shade.", group = "9. Snapshot")
+
 f_stCol(int _s) =>
-    _s == 1 ? #455a64 : _s == 2 ? #1b5e20 : _s == 3 ? #f9a825 : _s == 4 ? #b71c1c : #37474f
+    _s == 1 ? #455a64 : _s == 2 ? #1b5e20 : _s == 3 ? midCol : _s == 4 ? #b71c1c : #37474f
 
 f_bit(float _b, int _i) =>
     na(_b) ? false : math.floor(_b / math.pow(2, _i)) % 2 == 1
@@ -1286,7 +1288,7 @@ if barstate.islast
     table.clear(sc, 0, 0, 1, 5)
     _gB = color.new(#1b5e20, 0)
     _rB = color.new(#b71c1c, 0)
-    _aB = color.new(#f9a825, 0)
+    _aB = midCol
     _nB = color.new(#37474f, 0)
     _n = array.size(rSym)
     _c1 = 0
@@ -1320,7 +1322,7 @@ if barstate.islast
     _rsD  = na(ogMe) or ogMe <= 0 or na(bwNow) or na(bwOld) or bwOld <= 0 ? na : (pxMe / ogMe - bwNow / bwOld) * 100
     _vMe  = f_verdict(_stg, nz(dpMe), nz(bkMe), _rsOK)
     _stBg = f_stCol(_stg)
-    _stTx = _stg == 3 ? color.black : color.white
+    _stTx = color.white
 
     // bottom radar numbers, used by the verdict row and the buy row
     _rdr   = nz(rScMe)
@@ -1436,7 +1438,7 @@ if barstate.islast
     // ROW 2 — VERDICT, RSI, VIX, P/E, Daily / Weekly / Monthly
     _vWord = _early and _vMe < 3 ? "◔ EARLY BUY" : _vMe == 3 ? "✅ BUY NOW" : _vMe == 2 ? "► HOLD" : _vMe == 1 ? "👁 WATCH" : _stg == 3 ? "⚠ PROTECT" : "⛔ AVOID"
     _vBg = _early and _vMe < 3 ? color.new(#00838f, 0) : _vMe == 3 ? color.new(#00e676, 0) : _vMe == 2 ? _gB : _vMe == 1 ? _nB : _stg == 3 ? _aB : _rB
-    _vTx = not (_early and _vMe < 3) and (_vMe == 3 or (_vMe == 0 and _stg == 3)) ? color.black : color.white
+    _vTx = _vMe == 3 ? color.black : color.white
     // the same zone the WHEN TO BUY row prints: 30W average up to just over the 10W
     _inBuyZ = not na(m10Me) and not na(m30Me) and pxMe >= m30Me and pxMe <= m10Me * (1 + dipNear / 100)
     _need = _stg == 0 ? "not enough data"
@@ -1463,7 +1465,7 @@ if barstate.islast
 
     // ROW 3 — MARKET and the list
     _mBg = mktConf ? color.new(#00e676, 0) : mktAtt or mktDft ? _aB : _rB
-    _mTx = mktConf or mktAtt or mktDft ? color.black : color.white
+    _mTx = mktConf ? color.black : color.white
     _mWord = mktConf ? "✅ GO" : mktAtt or mktDft ? "◷ WAIT" : "⛔ CASH"
     _mShort = mktConf ? "uptrend confirmed " + (bFtd == 0 ? "today" : str.tostring(bFtd) + "d ago") : mktDft ? "no strong up day yet" : mktAtt ? "rally day " + str.tostring(bAtt) + ", needs a strong up day" : "market is falling"
     _mNote = not mktUnd ? "" : "\n" + f_label(benchPick) + " is below its 50D avg"
@@ -1482,10 +1484,10 @@ if barstate.islast
         _sxLD = f_lnV(nz(_sxD.lnB), nz(_sxD.lnN))
         _sxLW = f_lnV(nz(_sxW.lnB), nz(_sxW.lnN))
         _lnBg = _qAvl == 0 ? _nB : _sxLD == 1 and _sxLW == 1 ? _gB : _sxLD == -1 and _sxLW == -1 ? _rB : _aB
-        _lnTx = _lnBg == _aB ? color.black : color.white
+        _lnTx = color.white
         _sxL1 = "DAY " + f_bb(_sxLD) + " " + str.tostring(nz(_sxD.lnB)) + "/" + str.tostring(nz(_sxD.lnN)) + " · WEEK " + f_bb(_sxLW) + " " + str.tostring(nz(_sxW.lnB)) + "/" + str.tostring(nz(_sxW.lnN))
         _sxL2 = "Day: 9 " + f_tick(_sx9, _sxD.e9) + " 21 " + f_tick(_sx21, _sxD.e21) + " 50 " + f_tick(_qA50d, dD50) + " 200 " + f_tick(_qA200d, dD200) + _qCross + "\n" + f_trl(nz(_sxD.tDn), nz(_sxD.tUp))
-        _sxL3 = "Week: 9 " + f_tick(_sxW.px > _sxW.e9, _sxW.e9) + " 21 " + f_tick(_sxW.px > _sxW.e21, _sxW.e21) + " 30 " + f_tick(_qA30, m30Me) + " 200 " + f_tick(_qA200w, w200) + (na(_sxW.slpM) ? "" : _sxW.slpM > 0 ? " · 30W rising" : " · 30W falling") + "\n" + f_trl(nz(_sxW.tDn), nz(_sxW.tUp))
+        _sxL3 = "Week: 9 " + f_tick(_sxW.px > _sxW.e9, _sxW.e9) + " 21 " + f_tick(_sxW.px > _sxW.e21, _sxW.e21) + " 30 " + f_tick(_qA30, m30Me) + " 200 " + f_tick(_qA200w, w200) + (na(slpMe) ? "" : slpMe > flatPct ? " · 30W rising" : slpMe < -flatPct ? " · 30W falling" : " · 30W flat") + "\n" + f_trl(nz(_sxW.tDn), nz(_sxW.tUp))
         f_cell(0, 3, "LINES", _lnBg, _lnTx)
         f_cell(1, 3, _sxL1 + "\n" + _sxL2 + "\n" + _sxL3, _lnBg, _lnTx)
 
@@ -1500,7 +1502,7 @@ if barstate.islast
         _sxSD = nz(_sxD.sw) == 1 ? "rising ✔" : nz(_sxD.sw) == -1 ? "falling ✘" : "mixed"
         _pt3 = "highs/lows " + (swMe == -1 ? "weakening, lost " + str.tostring(retMe, "#") + "% of the rise ✘" : _swShort)
         _pBg = _sxPD == 1 and _sxPW == 1 ? _gB : _sxPD == -1 and _sxPW == -1 ? _rB : _aB
-        _pTx = _pBg == _aB ? color.black : color.white
+        _pTx = color.white
         f_cell(0, 4, "PATTERNS", _pBg, _pTx)
         f_cell(1, 4, "DAY " + f_bb(_sxPD) + " · WEEK " + f_bb(_sxPW) + "\nDay: " + _sxCD + " · candles " + str.tostring(nz(_sxD.cB)) + " up, " + str.tostring(nz(_sxD.cS)) + " down\n" + _sxBD + " · highs/lows " + _sxSD + "\nWeek: " + _sxCW + " · candles " + str.tostring(nz(_sxW.cB)) + " up, " + str.tostring(nz(_sxW.cS)) + " down\n" + _sxBW + " · " + _pt3, _pBg, _pTx)
 
@@ -1620,7 +1622,7 @@ if barstate.islast
                 _chA += (_chN == 0 ? "" : _chN % 4 == 0 ? "\n" : " · ") + array.get(rdrNm, _k)
                 _chN += 1
     _bpBg = _bpGo ? color.new(#00e676, 0) : _early ? color.new(#00838f, 0) : _bpHot ? color.new(#00e676, 0) : _lowRisk and _inZ ? _gB : _stg == 2 ? _gB : _stg == 1 ? _nB : _stg == 3 ? _aB : _rB
-    _bpTx = _bpGo or _bpHot or (_stg == 3 and not _early and not _inZ) ? color.black : color.white
+    _bpTx = _bpGo or (_bpHot and not _early) ? color.black : color.white
     f_cell(0, 6, "WHEN TO\nBUY", _bpBg, _bpTx)
     f_cell(1, 6, _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\n✔ " + _chA), _bpBg, _bpTx)
 
@@ -1647,7 +1649,7 @@ if barstate.islast
         _bcL4   = _bcIn and not _bcFull ? "Add half: weekly close above " + f_p(dD50) : not _bcIn and not na(bcXR) ? "Last trade " + f_pc(bcXR) + ", closed " + str.format_time(bcXT, "dd MMM yy") : ""
         _bcL5   = lowOn and nz(ebSt) == 1 and not na(ebT) ? "Early LOW hint " + f_p(ebPx) + " on " + str.format_time(ebT, "dd MMM") + " (fails 2 of 3)" : ""
         _bcBg   = _bcNew ? color.new(#00c853, 0) : _bcIn ? _gB : nz(bcWt) == 4 ? color.new(#00838f, 0) : nz(bcWt) >= 5 ? _aB : _nB
-        _bcTx   = _bcNew or (not _bcIn and nz(bcWt) >= 5) ? color.black : color.white
+        _bcTx   = _bcNew ? color.black : color.white
         f_cell(0, 7, "CATCH\nBOTTOM", _bcBg, _bcTx)
         f_cell(1, 7, _bcHead + (_bcL2 == "" ? "" : "\n" + _bcL2) + (_bcL3 == "" ? "" : "\n" + _bcL3) + (_bcL4 == "" ? "" : "\n" + _bcL4) + (_bcL5 == "" ? "" : "\n" + _bcL5), _bcBg, _bcTx)
 
@@ -1684,7 +1686,7 @@ if barstate.islast
         _lAi   = f_recW(_sAi) + " AI spending " + str.lower(aiCapex) + " (manual)"
         _lSum = "Risk " + _riskW + ": " + str.tostring(_nRed) + " red, " + str.tostring(_nAmb) + " amber of 5" + (_nMis > 0 ? ", " + str.tostring(_nMis) + " no data" : "")
         _rcBg  = _risk == 2 ? _rB : _risk == 1 ? _aB : _risk == 0 ? _gB : _nB
-        _rcTx  = _risk == 1 ? color.black : color.white
+        _rcTx  = color.white
         f_cell(0, 8, "RECESSION\n" + _riskW, _rcBg, _rcTx)
         f_cell(1, 8, _lSum + "\n" + _lSahm + "\n" + _lClm + "\n" + _lYc + "\n" + _lHy + "\n" + _lAi, _rcBg, _rcTx)
 
