@@ -297,6 +297,7 @@ f_core() =>
     // while the stage and the price still support it.
     _done = time_close <= timenow
     _vxW  = _done ? _vx : _vx[1]
+    _volW = _done ? volume : volume[1]
     _dipR = _stage == 2 and not na(_m10) and low <= _m10 * (1 + dipNear / 100) and (na(_vx) or _vx <= dipVol)
     _bHi  = ta.highest(high, brkN)[1]
     _bLo  = ta.lowest(low, brkN)[1]
@@ -476,11 +477,11 @@ f_core() =>
     _rScore = (_c1 ? 1 : 0) + (_c2 ? 1 : 0) + (_c3 ? 1 : 0) + (_c4 ? 1 : 0) + (_c5 ? 1 : 0) + (_c6 ? 1 : 0) + (_c7 ? 1 : 0) + (_c8 ? 1 : 0) + (_c9 ? 1 : 0) + (_c10 ? 1 : 0) + (_c11 ? 1 : 0) + (_c12 ? 1 : 0) + (_c13 ? 1 : 0) + (_c14 ? 1 : 0) + (_c15 ? 1 : 0) + (_c16 ? 1 : 0) + (_c17 ? 1 : 0) + (_c18 ? 1 : 0) + (_c19 ? 1 : 0) + (_c20 ? 1 : 0) + (_c21 ? 1 : 0) + (_c22 ? 1 : 0)
     _rBits  = (_c1 ? 1 : 0) + (_c2 ? 2 : 0) + (_c3 ? 4 : 0) + (_c4 ? 8 : 0) + (_c5 ? 16 : 0) + (_c6 ? 32 : 0) + (_c7 ? 64 : 0) + (_c8 ? 128 : 0) + (_c9 ? 256 : 0) + (_c10 ? 512 : 0) + (_c11 ? 1024 : 0) + (_c12 ? 2048 : 0) + (_c13 ? 4096 : 0) + (_c14 ? 8192 : 0) + (_c15 ? 16384 : 0) + (_c16 ? 32768 : 0) + (_c17 ? 65536 : 0) + (_c18 ? 131072 : 0) + (_c19 ? 262144 : 0) + (_c20 ? 524288 : 0) + (_c21 ? 1048576 : 0) + (_c22 ? 2097152 : 0)
 
-    [_stage, _slp, _slp0, _m30, _m10, close, close[rsLen], _vxW, _dip ? 1 : 0, _brk ? 1 : 0, _bOut, _sw, _ret, _top, _topT, _topLive ? 1 : 0, _bot, _botT, _botLive ? 1 : 0, _B0, _B0t, _B1, _B1t, _chD, _rScore, _rBits, _T0]
+    [_stage, _slp, _slp0, _m30, _m10, close, close[rsLen], _vxW, _dip ? 1 : 0, _brk ? 1 : 0, _bOut, _sw, _ret, _top, _topT, _topLive ? 1 : 0, _bot, _botT, _botLive ? 1 : 0, _B0, _B0t, _B1, _B1t, _chD, _rScore, _rBits, _T0, _volW]
 
 // The watchlist only needs the stage and the trigger, from the very same code.
 f_list() =>
-    [_s, _sl, _sl0, _a, _b, _c, _d, _vx, _dp, _bk, _bh, _sw, _rt, _tp, _tpT, _tpL, _bt, _btT, _btL, _b0, _b0t, _b1, _b1t, _chd, _rsc, _rbt, _t0x] = f_core()
+    [_s, _sl, _sl0, _a, _b, _c, _d, _vx, _dp, _bk, _bh, _sw, _rt, _tp, _tpT, _tpL, _bt, _btT, _btL, _b0, _b0t, _b1, _b1t, _chd, _rsc, _rbt, _t0x, _vw] = f_core()
     // Packed into two values to stay under Pine's limit on tuple elements:
     // stage * 100 + dip * 10 + breakout, and the return over rsLen weeks.
     [_s * 100 + _dp * 10 + _bk, _d > 0 ? _c / _d : na]
@@ -788,7 +789,7 @@ var label supB2 = na
 var label supB3 = na
 
 
-[stgMe, slpMe, slp0Me, m30Me, m10Me, pxMe, ogMe, vxMe, dpMe, bkMe, bhMe, swMe, retMe, topMe, topTMe, topLMe, botMe, botTMe, botLMe, b0Me, b0tMe, b1Me, b1tMe, chdMe, rScMe, rBitsMe, t0Me] = request.security(syminfo.tickerid, "W", f_core(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[stgMe, slpMe, slp0Me, m30Me, m10Me, pxMe, ogMe, vxMe, dpMe, bkMe, bhMe, swMe, retMe, topMe, topTMe, topLMe, botMe, botTMe, botLMe, b0Me, b0tMe, b1Me, b1tMe, chdMe, rScMe, rBitsMe, t0Me, volMe] = request.security(syminfo.tickerid, "W", f_core(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 
 stgN   = nz(stgMe)
 stgChg = stgN > 0 and stgN != nz(stgN[1])
@@ -1221,7 +1222,7 @@ if barstate.islast
     _flShow = floorOn and radarOn and (_stg == 1 or _stg == 3 or _stg == 4) and _bestN >= 1
     _flLead = _liveDn ? "If it breaks: " : "Likely floor: "
     _flTx = not _flShow ? "" : _flLead + f_p(_bestLo) + " – " + f_p(_bestHi) + " (" + str.tostring(_bestN) + (_bestN == 1 ? " level)" : " levels agree)")
-    _cfTx = _rdr >= radarStrong and _confOn ? "strong" : _rdr >= radarMin and _confOn ? "good" : _rdr >= 3 ? "not sure yet" : "weak, still falling"
+    _cfTx = _rdr >= radarStrong and _confOn ? "strong" : _rdr >= radarMin and _confOn ? "good" : _rdr >= 6 ? "not sure yet" : "weak, still falling"
     _holdTx = not (_liveDn and radarOn) ? "" : "Will this low hold? " + _cfTx
     box.delete(flBx)
     if _flShow
@@ -1236,7 +1237,7 @@ if barstate.islast
     _vsMa = na(m30Me) or m30Me <= 0 ? na : (pxMe / m30Me - 1) * 100
     _maLine = "Price " + f_pc(_vsMa) + " vs 30W avg " + f_p(m30Me) + " (" + _slpWord + ")"
     _swShort = swMe == 2 ? "rising ✔" : swMe == -2 ? "falling ✘" : swMe == -1 ? "weakening ✘" : "mixed"
-    _volTxt = na(vxMe) ? "Volume n/a" : "Volume " + str.tostring(vxMe, "#.#") + "×"
+    _volTxt = na(vxMe) ? "Volume n/a" : "Volume last week " + str.tostring(vxMe, "#.#") + "×" + (na(volMe) ? "" : " (" + str.tostring(volMe, format.volume) + ")")
     _rsTxt = isBench ? "is the benchmark" : na(_rsD) ? "vs " + f_label(benchPick) + " n/a" : "vs " + f_label(benchPick) + " " + f_pc(_rsD) + (_rsD > 0 ? " ✔" : " ✘")
     _g1 = _stg == 0 ? "Needs " + str.tostring(maLen + slopeW) + " weeks of data"
           : _stg == 1 ? "Stage 2 starts when the 30W avg turns up"
@@ -1391,7 +1392,7 @@ if barstate.islast
     _inZ   = not na(_f382) and close <= _f382 * 1.02 and close >= _f618 * 0.97
     _fibTx = f_p(_f382) + " · " + f_p(_f500) + " · " + f_p(_f618)
     _lowRisk = _stg == 3 or (_stg == 2 and not na(_ext) and _ext > 25)
-    _rdrOn = _rdrZ and _rdr >= 3
+    _rdrOn = _rdrZ and _rdr >= math.min(6, radarMin)
     _bpHead = _stg == 0 ? "– not enough data"
           : _bpGo ? "✅ BUY HALF NOW — bottom confirmed (radar " + str.tostring(_rdr) + "/22)"
           : _early ? "◔ EARLY BUY — start with 1/3 (radar " + str.tostring(_rdr) + "/22)"
