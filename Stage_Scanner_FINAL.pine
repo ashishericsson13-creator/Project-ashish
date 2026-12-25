@@ -1632,7 +1632,8 @@ if barstate.islast
         _bcNew  = _bcIn and close <= bcPx * 1.05 and timenow - bcT <= 10 * 86400000
         _bcFull = _bcIn and not na(bcAd)
         _bcHead = _bcNew ? "✅ BUY " + (_bcFull ? "FULL SIZE" : "HALF SIZE") + " — bottom signal"
-          : _bcIn ? "► HOLD THE TREND — don't sell yet"
+          : _bcFull ? "► HOLD THE TREND — don't sell yet"
+          : _bcIn ? "◷ HOLD HALF — not confirmed, don't add yet"
           : nz(bcWt) == 4 ? "⚡ GET READY — needs a daily close above " + f_p(bcLvl)
           : nz(bcWt) == 5 ? "⏳ WAIT — for a dip to " + f_p(bcLow * 1.12) + " or a weekly close above " + f_p(dD50)
           : nz(bcWt) == 6 ? "⏳ TOO FAR from the low — wait"
@@ -1648,7 +1649,7 @@ if barstate.islast
           : ""
         _bcL4   = _bcIn and not _bcFull ? "Add half: weekly close above " + f_p(dD50) : not _bcIn and not na(bcXR) ? "Last trade " + f_pc(bcXR) + ", closed " + str.format_time(bcXT, "dd MMM yy") : ""
         _bcL5   = lowOn and nz(ebSt) == 1 and not na(ebT) ? "Early LOW hint " + f_p(ebPx) + " on " + str.format_time(ebT, "dd MMM") + " (fails 2 of 3)" : ""
-        _bcBg   = _bcNew ? color.new(#00c853, 0) : _bcIn ? _gB : nz(bcWt) == 4 ? color.new(#00838f, 0) : nz(bcWt) >= 5 ? _aB : _nB
+        _bcBg   = _bcNew ? color.new(#00c853, 0) : _bcIn and not _bcFull and close < bcPx ? _aB : _bcIn ? _gB : nz(bcWt) == 4 ? color.new(#00838f, 0) : nz(bcWt) >= 5 ? _aB : _nB
         _bcTx   = _bcNew ? color.black : color.white
         f_cell(0, 7, "CATCH\nBOTTOM", _bcBg, _bcTx)
         f_cell(1, 7, _bcHead + (_bcL2 == "" ? "" : "\n" + _bcL2) + (_bcL3 == "" ? "" : "\n" + _bcL3) + (_bcL4 == "" ? "" : "\n" + _bcL4) + (_bcL5 == "" ? "" : "\n" + _bcL5), _bcBg, _bcTx)
