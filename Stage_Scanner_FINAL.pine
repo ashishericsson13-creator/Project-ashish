@@ -480,7 +480,15 @@ f_core() =>
     _rScore = (_c1 ? 1 : 0) + (_c2 ? 1 : 0) + (_c3 ? 1 : 0) + (_c4 ? 1 : 0) + (_c5 ? 1 : 0) + (_c6 ? 1 : 0) + (_c7 ? 1 : 0) + (_c8 ? 1 : 0) + (_c9 ? 1 : 0) + (_c10 ? 1 : 0) + (_c11 ? 1 : 0) + (_c12 ? 1 : 0) + (_c13 ? 1 : 0) + (_c14 ? 1 : 0) + (_c15 ? 1 : 0) + (_c16 ? 1 : 0) + (_c17 ? 1 : 0) + (_c18 ? 1 : 0) + (_c19 ? 1 : 0) + (_c20 ? 1 : 0) + (_c21 ? 1 : 0) + (_c22 ? 1 : 0)
     _rBits  = (_c1 ? 1 : 0) + (_c2 ? 2 : 0) + (_c3 ? 4 : 0) + (_c4 ? 8 : 0) + (_c5 ? 16 : 0) + (_c6 ? 32 : 0) + (_c7 ? 64 : 0) + (_c8 ? 128 : 0) + (_c9 ? 256 : 0) + (_c10 ? 512 : 0) + (_c11 ? 1024 : 0) + (_c12 ? 2048 : 0) + (_c13 ? 4096 : 0) + (_c14 ? 8192 : 0) + (_c15 ? 16384 : 0) + (_c16 ? 32768 : 0) + (_c17 ? 65536 : 0) + (_c18 ? 131072 : 0) + (_c19 ? 262144 : 0) + (_c20 ? 524288 : 0) + (_c21 ? 1048576 : 0) + (_c22 ? 2097152 : 0)
 
-    [_stage, _slp, _slp0, _m30, _m10, close, close[rsLen], _vxW, _dip ? 1 : 0, _brk ? 1 : 0, _bOut, _sw, _ret, _top, _topT, _topLive ? 1 : 0, _bot, _botT, _botLive ? 1 : 0, _B0, _B0t, _B1, _B1t, _chD, _rScore, _rBits, _T0, _volW]
+    // An unfinished week may lower the score, never raise it, so EARLY BUY cannot
+    // appear and vanish inside one day.
+    _rPrS = _rScore[1]
+    _rPrB = _rBits[1]
+    _rUse = _done or na(_rPrS) or _rScore <= _rPrS
+    _rScF = _rUse ? _rScore : _rPrS
+    _rBtF = _rUse ? _rBits : _rPrB
+
+    [_stage, _slp, _slp0, _m30, _m10, close, close[rsLen], _vxW, _dip ? 1 : 0, _brk ? 1 : 0, _bOut, _sw, _ret, _top, _topT, _topLive ? 1 : 0, _bot, _botT, _botLive ? 1 : 0, _B0, _B0t, _B1, _B1t, _chD, _rScF, _rBtF, _T0, _volW]
 
 // The watchlist only needs the stage and the trigger, from the very same code.
 f_list() =>
@@ -1111,12 +1119,15 @@ hyAmbChg  = input.float(0.50, "HY credit spread: amber if it widens this much in
 hyRedChg  = input.float(1.00, "HY credit spread: red if it widens this much in a month", step = 0.05, group = "10. Recession")
 aiCapex   = input.string("Rising", "AI capex (set by hand)", options = ["Rising", "Flat", "Falling"], tooltip = "There is no data feed for this. Update it after the big cloud companies report. Rising = green, flat = amber, falling = red.", group = "10. Recession")
 
+fgCnn     = input.float(0, "CNN Fear & Greed (type it in, 0 = hide)", minval = 0, maxval = 100, step = 1, tooltip = "TradingView has no feed for the CNN index. The panel shows its own estimate. Type the CNN number here to see both. It does not update by itself.", group = "10. Recession")
+
 // One value, one comparison value and the date of the data. An object rather
 // than a tuple, so these requests add nothing to the script's tuple count.
 type recPt
     float v
     float a
     int   t
+    float p
 
 f_recNow() =>
     recPt.new(close, close[1], time)
@@ -1130,7 +1141,27 @@ f_recCont() =>
     recPt.new(close, close[4], time)
 
 f_recMonth() =>
-    recPt.new(close, close[21], time)
+    _rk = ta.percentrank(close, 252)
+    recPt.new(close, close[21], time, _rk)
+
+// Fear & Greed estimate. TradingView has no CNN feed, so this ranks four of
+// CNN's seven ingredients against their own last year, 0 fear to 100 greed:
+// S&P 500 vs its 125-day average, VIX vs its 50-day, stocks vs bonds over
+// 20 days, and the junk bond spread.
+f_fgMom() =>
+    _x  = close / ta.sma(close, 125)
+    _rk = ta.percentrank(_x, 252)
+    recPt.new(_rk, close, time)
+
+f_fgVix() =>
+    _x  = close / ta.sma(close, 50)
+    _rk = ta.percentrank(_x, 252)
+    recPt.new(100 - _rk, close, time)
+
+f_fgSafe() =>
+    _x  = close / close[20]
+    _rk = ta.percentrank(_x, 252)
+    recPt.new(_rk, close, time)
 
 recSahm = request.security("FRED:SAHMREALTIME", "M", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 recUr   = request.security("FRED:UNRATE", "M", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
@@ -1138,6 +1169,9 @@ recIcsa = request.security("FRED:ICSA", "W", f_recClaims(), ignore_invalid_symbo
 recCcsa = request.security("FRED:CCSA", "W", f_recCont(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 recYc   = request.security("FRED:T10Y2Y", "D", f_recNow(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 recHy   = request.security("FRED:BAMLH0A0HYM2", "D", f_recMonth(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+fgMom   = request.security("AMEX:SPY", "D", f_fgMom(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+fgVix   = request.security("CBOE:VIX", "D", f_fgVix(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+fgSafe  = request.security("AMEX:SPY/NASDAQ:TLT", "D", f_fgSafe(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 
 f_recV(recPt _p) =>
     float _x = na
@@ -1162,6 +1196,13 @@ f_recD(recPt _p, string _fmt) =>
 f_recW(int _s) =>
     _s == 0 ? "🟢" : _s == 1 ? "🟡" : _s == 2 ? "🔴" : "⚪"
 
+// CNN's own bands
+f_fgW(float _x) =>
+    na(_x) ? "" : _x < 25 ? "extreme fear" : _x < 45 ? "fear" : _x <= 55 ? "neutral" : _x <= 75 ? "greed" : "extreme greed"
+
+f_fgI(float _x) =>
+    na(_x) ? "⚪" : _x < 45 ? "😨" : _x <= 55 ? "😐" : "😀"
+
 f_recSg(float _x, string _f) =>
     na(_x) ? "–" : (_x >= 0 ? "+" : "") + str.tostring(_x, _f)
 
@@ -1176,7 +1217,7 @@ f_recSg(float _x, string _f) =>
 //  6 TOP / BOTTOM and the next level each way
 //  7 WHEN TO BUY: the stage-by-stage entry plan with trigger, stop and reward
 //  8 CATCH BOTTOM: the bottom + trend rule: buy, add, hold with a trailing stop, exit
-//  9 RECESSION: Sahm rule, jobless claims, yield curve, HY spread, AI capex, summary
+//  9 RECESSION: Sahm rule, jobless claims, yield curve, HY spread, AI capex, Fear & Greed, summary
 pPos = sPos == "Top Left" ? position.top_left : sPos == "Bottom Right" ? position.bottom_right : sPos == "Bottom Left" ? position.bottom_left : sPos == "Middle Right" ? position.middle_right : position.top_right
 pSz  = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.normal : size.small
 pBig = sSize == "Tiny" ? size.tiny : sSize == "Normal" ? size.large : size.normal
@@ -1408,6 +1449,9 @@ if barstate.islast
     _eRisk = _rdrZ ? (_eStop / close - 1) * 100 : na
     _eTgt  = not na(m30Me) and m30Me > close ? (m30Me / close - 1) * 100 : na
     _eRR   = na(_eRisk) or na(_eTgt) or _eRisk >= 0 ? na : _eTgt / math.abs(_eRisk)
+    // less to win than to lose: wait for the price where both are equal
+    _eDip  = _early and not na(_eRR) and _eRR < 1
+    _eDipP = _eDip ? (m30Me + _eStop) / 2 : na
 
     // ROW 1 — STAGE
     _slpWord = na(slpMe) ? "n/a" : slpMe > flatPct ? "rising ▲" : slpMe < -flatPct ? "falling ▼" : "flat ▬"
@@ -1447,12 +1491,13 @@ if barstate.islast
     f_cell(1, 0, _r1, _stBg, _stTx)
 
     // ROW 2 — VERDICT, RSI, VIX, P/E, Daily / Weekly / Monthly
-    _vWord = _early and _vMe < 3 ? "◔ EARLY BUY" : _vMe == 3 ? "✅ BUY NOW" : _vMe == 2 ? "► HOLD" : _vMe == 1 ? "👁 WATCH" : _stg == 3 ? "⚠ PROTECT" : "⛔ AVOID"
-    _vBg = _early and _vMe < 3 ? color.new(#00838f, 0) : _vMe == 3 ? color.new(#00e676, 0) : _vMe == 2 ? _gB : _vMe == 1 ? _nB : _stg == 3 ? _aB : _rB
+    _vWord = _eDip and _vMe < 3 ? "◔ EARLY, WAIT" : _early and _vMe < 3 ? "◔ EARLY BUY" : _vMe == 3 ? "✅ BUY NOW" : _vMe == 2 ? "► HOLD" : _vMe == 1 ? "👁 WATCH" : _stg == 3 ? "⚠ PROTECT" : "⛔ AVOID"
+    _vBg = _eDip and _vMe < 3 ? _aB : _early and _vMe < 3 ? color.new(#00838f, 0) : _vMe == 3 ? color.new(#00e676, 0) : _vMe == 2 ? _gB : _vMe == 1 ? _nB : _stg == 3 ? _aB : _rB
     _vTx = _vMe == 3 ? color.black : color.white
     // the same zone the WHEN TO BUY row prints: 30W average up to just over the 10W
     _inBuyZ = not na(m10Me) and not na(m30Me) and pxMe >= m30Me and pxMe <= m10Me * (1 + dipNear / 100)
     _need = _stg == 0 ? "not enough data"
+          : _eDip and _vMe < 3 ? "wait for a dip to " + f_p(_eDipP)
           : _early and _vMe < 3 ? "stop " + f_p(_eStop)
           : _vMe == 3 ? (nz(bkMe) == 1 ? "broke above " + f_p(bhMe) : "dipped to 10W avg " + f_p(m10Me))
           : _stg == 2 and (nz(bkMe) == 1 or nz(dpMe) == 1) and not _rsOK ? "wait, weaker than " + f_label(benchPick)
@@ -1577,7 +1622,7 @@ if barstate.islast
     _rr    = na(_riskP) or na(_rewP) or _riskP >= 0 ? na : _rewP / math.abs(_riskP)
     _rrTxt = na(_riskP) ? "" : "Stop " + f_p(_stopP) + " (" + f_pc(_riskP) + ")" + (na(_rewP) ? "" : " · to top " + f_pc(_rewP) + " · reward/risk " + str.tostring(_rr, "#.#"))
     _bpHot = _stg == 2 and nz(bkMe) + nz(dpMe) > 0 and _rsOK and not (not na(_ext) and _ext > 25)
-    _bpGo  = _early and _rdr >= radarStrong
+    _bpGo  = _early and not _eDip and _rdr >= radarStrong
     _fRng  = not na(topMe) and not na(botMe) and topMe > botMe ? topMe - botMe : na
     _f382  = na(_fRng) ? na : topMe - 0.382 * _fRng
     _f500  = na(_fRng) ? na : topMe - 0.5 * _fRng
@@ -1588,6 +1633,7 @@ if barstate.islast
     _rdrOn = _rdrZ and _rdr >= math.min(6, radarMin)
     _bpHead = _stg == 0 ? "– not enough data"
           : _bpGo ? "✅ BUY HALF NOW — bottom confirmed (radar " + str.tostring(_rdr) + "/22)"
+          : _eDip ? "◔ EARLY, but wait for a dip to " + f_p(_eDipP) + " (radar " + str.tostring(_rdr) + "/22)"
           : _early ? "◔ EARLY BUY — start with 1/3 (radar " + str.tostring(_rdr) + "/22)"
           : _rdrZ and _rdr >= radarMin and not _confOn and _bnc <= radarLate ? "👁 ALMOST — radar " + str.tostring(_rdr) + "/22, needs a confirming sign"
           : _rdrZ and _rdr >= radarMin ? "⏳ LATE — up " + str.tostring(_bnc, "#") + "% from the low, wait for a dip"
@@ -1632,7 +1678,7 @@ if barstate.islast
             if f_bit(rBitsMe, _k)
                 _chA += (_chN == 0 ? "" : _chN % 4 == 0 ? "\n" : " · ") + array.get(rdrNm, _k)
                 _chN += 1
-    _bpBg = _bpGo ? color.new(#00e676, 0) : _early ? color.new(#00838f, 0) : _bpHot ? color.new(#00e676, 0) : _lowRisk and _inZ ? _gB : _stg == 2 ? _gB : _stg == 1 ? _nB : _stg == 3 ? _aB : _rB
+    _bpBg = _bpGo ? color.new(#00e676, 0) : _eDip ? _aB : _early ? color.new(#00838f, 0) : _bpHot ? color.new(#00e676, 0) : _lowRisk and _inZ ? _gB : _stg == 2 ? _gB : _stg == 1 ? _nB : _stg == 3 ? _aB : _rB
     _bpTx = _bpGo or (_bpHot and not _early) ? color.black : color.white
     f_cell(0, 6, "WHEN TO\nBUY", _bpBg, _bpTx)
     f_cell(1, 6, _bpHead + (_bpL2 == "" ? "" : "\n" + _bpL2) + (_bpL3 == "" ? "" : "\n" + _bpL3) + (_bpL4 == "" ? "" : "\n" + _bpL4) + (_chA == "" ? "" : "\n✔ " + _chA), _bpBg, _bpTx)
@@ -1701,11 +1747,21 @@ if barstate.islast
         _lYc   = f_recW(_sYc) + " Yield curve " + f_recSg(_mYc, "0.00") + " · " + f_recD(recYc, "dd MMM")
         _lHy   = f_recW(_sHy) + " Junk bond risk " + (na(_mHy) ? "–" : str.tostring(_mHy, "0.00")) + " · 1m " + f_recSg(_mHyCh, "0.00") + " · " + f_recD(recHy, "dd MMM")
         _lAi   = f_recW(_sAi) + " AI spending " + str.lower(aiCapex) + " (manual)"
+        // mood of the US market: shown here, not counted in the recession risk
+        float _fgJ = na
+        if not na(recHy)
+            _fgJ := 100 - recHy.p
+        _fgM   = f_recV(fgMom)
+        _fgV   = f_recV(fgVix)
+        _fgS   = f_recV(fgSafe)
+        _fgN   = (na(_fgM) ? 0 : 1) + (na(_fgV) ? 0 : 1) + (na(_fgS) ? 0 : 1) + (na(_fgJ) ? 0 : 1)
+        _fgE   = _fgN < 3 ? na : (nz(_fgM) + nz(_fgV) + nz(_fgS) + nz(_fgJ)) / _fgN
+        _lFg   = f_fgI(_fgE) + " Fear & Greed " + (na(_fgE) ? "n/a" : "~" + str.tostring(_fgE, "#") + " " + f_fgW(_fgE) + " (estimate)") + (fgCnn > 0 ? " · CNN " + str.tostring(fgCnn, "#") + " " + f_fgW(fgCnn) + " (manual)" : "")
         _lSum = "Risk " + _riskW + ": " + str.tostring(_nRed) + " red, " + str.tostring(_nAmb) + " amber of 5" + (_nMis > 0 ? ", " + str.tostring(_nMis) + " no data" : "")
         _rcBg  = _risk == 2 ? _rB : _risk == 1 ? _aB : _risk == 0 ? _gB : _nB
         _rcTx  = color.white
         f_cell(0, 8, "RECESSION\n" + _riskW, _rcBg, _rcTx)
-        f_cell(1, 8, _lSum + "\n" + _lSahm + "\n" + _lClm + "\n" + _lYc + "\n" + _lHy + "\n" + _lAi, _rcBg, _rcTx)
+        f_cell(1, 8, _lSum + "\n" + _lSahm + "\n" + _lClm + "\n" + _lYc + "\n" + _lHy + "\n" + _lAi + "\n" + _lFg, _rcBg, _rcTx)
 
     array.set(rMiss, 0, 0)
     array.clear(rSym)
