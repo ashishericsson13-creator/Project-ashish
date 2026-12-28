@@ -67,6 +67,8 @@ radarLate = input.float(30.0, "Too late once price is this % above the low", min
 radarMk   = input.bool(true, "Mark the first week the radar reaches the entry points (BTM)", group = "C. Bottom radar")
 bcOn      = input.bool(true, "Bottom + trend rule (BUY / ADD / EXIT)", tooltip = "BUY 1/2: after a 20%+ fall, the lowest close of 60 days has held for 8+ days, price bounced 8%, dipped without breaking the low, and closes over the last 5 closes. ADD 1/2: weekly close over the 50-day (10-week) average. EXIT: a close 3% under the low, or 25% under the highest close since the buy. Tested on daily closes of US stocks, 1985-2023, on data not used to choose the rule: 894 trades, 42% won, average win +90%, average loss -13.5%, low held 60 days 67% of the time. It did not beat buy and hold.", group = "C. Bottom radar")
 bcTrail   = input.float(25.0, "Bottom + trend: trailing stop (%)", minval = 5.0, maxval = 50.0, step = 1.0, tooltip = "25 was the best of the exits tested. Tighter stops cut the big winners.", group = "C. Bottom radar")
+riskPct   = input.float(1.0, "Position size: lose at most this % of the account if the stop is hit", minval = 0.1, maxval = 5.0, step = 0.1, tooltip = "Size = this risk divided by the distance to the stop. A price gap can still lose more.", group = "C. Bottom radar")
+maxPos    = input.float(20.0, "Position size: never more than this % of the account in one stock", minval = 1.0, maxval = 100.0, step = 1.0, group = "C. Bottom radar")
 lowOn     = input.bool(true, "Fast low signal (LOW)", tooltip = "Reads daily bars, so it comes much closer to the low than the weekly radar, but about 2 of 3 signals fail. Tested on 20 US stocks 1990-2022 (closing prices) and 20 coins 2017-2026: the low held for 60 days about a third of the time. Use a small position and the stop.", group = "C. Bottom radar")
 lowNeed   = input.int(3, "Fast low: clues needed (of 5)", minval = 1, maxval = 5, tooltip = "Oversold RSI, RSI holding up while price makes a new low, a volume surge, price 12% under its 50-day average, a buying candle. 4 gives fewer signals, but in testing they were not more reliable.", group = "C. Bottom radar")
 lowExt    = input.float(8.0, "Fast low: no signal once price is this % above the low", minval = 2.0, maxval = 20.0, step = 0.5, group = "C. Bottom radar")
@@ -688,6 +690,11 @@ f_dc() =>
     var int   _tAd = na
     var int   _tXT = na
     var float _tXR = na
+    // track record of this rule on this symbol: closed trades only
+    var int   _tN  = 0
+    var int   _tWn = 0
+    var float _tSm = 0.0
+    var float _tWs = na
     if _eDone
         if _tSt == 1
             _tMx := math.max(_tMx, close)
@@ -695,6 +702,10 @@ f_dc() =>
                 _tSt := 0
                 _tXT := time
                 _tXR := (close / _tPx - 1) * 100
+                _tN  := _tN + 1
+                _tWn := _tWn + (_tXR > 0 ? 1 : 0)
+                _tSm := _tSm + _tXR
+                _tWs := na(_tWs) ? _tXR : math.min(_tWs, _tXR)
             else if na(_tAd) and _tE6
                 _tAd := time
         else if _tE5 or _tE6
@@ -708,9 +719,9 @@ f_dc() =>
     _tLvl = _eDone ? _tH5 : _tH5[1]
     // 0 no data, 1 no big fall, 2 low too fresh, 3 no bounce yet, 4 waiting for the turn, 5 waiting for the week, 6 too far
     _tWt  = na(_tHi) or na(_tUp) ? 0 : not _tFal ? 1 : _tUp > 0.25 ? 6 : _tUp > 0.12 ? 5 : _tAge < 8 ? 2 : _tPk < _tLL * 1.08 ? 3 : 4
-    [_rsiD, _d50, _d200, _hs, _p, nz(_p[1]), nz(_p[2]), _brk, close, _rsiDL, _ebLo, _ebPx, _ebT, _ebN, _ebSt, _eN, _eLo60, _eAgo, _eLvl, _eDrop, _tSt, _tPx, _tT, _tStp, _tAd, _tXT, _tXR, _tWt, _tLvl, _tLL]
+    [_rsiD, _d50, _d200, _hs, _tN, _tWn, _tSm, _tWs, close, _rsiDL, _ebLo, _ebPx, _ebT, _ebN, _ebSt, _eN, _eLo60, _eAgo, _eLvl, _eDrop, _tSt, _tPx, _tT, _tStp, _tAd, _tXT, _tXR, _tWt, _tLvl, _tLL]
 
-[dRsi, dD50, dD200, dHist, dP0, dP1, dP2, dBrk, dClose, dRsiLo, ebLo, ebPx, ebT, ebN, ebSt, cbN, cbLow, cbAgo, cbLvl, cbDrop, bcSt, bcPx, bcT, bcStop, bcAd, bcXT, bcXR, bcWt, bcLvl, bcLow] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
+[dRsi, dD50, dD200, dHist, bcN, bcWin, bcSum, bcWst, dClose, dRsiLo, ebLo, ebPx, ebT, ebN, ebSt, cbN, cbLow, cbAgo, cbLvl, cbDrop, bcSt, bcPx, bcT, bcStop, bcAd, bcXT, bcXR, bcWt, bcLvl, bcLow] = request.security(syminfo.tickerid, "D", f_dc(), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 
 // LINES and PATTERNS for one timeframe. The same code runs on daily and weekly
 // bars; _mid is the middle average (50 on daily, 30 on weekly). An object, so
@@ -1649,10 +1660,15 @@ if barstate.islast
           : ""
         _bcL4   = _bcIn and not _bcFull ? "Add half: weekly close above " + f_p(dD50) : not _bcIn and not na(bcXR) ? "Last trade " + f_pc(bcXR) + ", closed " + str.format_time(bcXT, "dd MMM yy") : ""
         _bcL5   = lowOn and nz(ebSt) == 1 and not na(ebT) ? "Early LOW hint " + f_p(ebPx) + " on " + str.format_time(ebT, "dd MMM") + " (fails 2 of 3)" : ""
+        // size so that a stop-out costs riskPct of the account
+        _bcDst  = na(bcStop) or bcStop >= close ? na : (1 - bcStop / close) * 100
+        _bcSz   = na(_bcDst) ? na : math.min(maxPos, riskPct / _bcDst * 100)
+        _bcL6   = na(_bcSz) or not (_bcNew or nz(bcWt) == 4 and not _bcIn) ? "" : "Size: " + (_bcFull ? str.tostring(_bcSz, "#.#") + "% of account" : str.tostring(_bcSz / 2, "#.#") + "% of account now, " + str.tostring(_bcSz, "#.#") + "% after ADD") + " (risk " + str.tostring(riskPct, "#.#") + "%)"
+        _bcL7   = nz(bcN) == 0 ? "" : "Past signals here: " + str.tostring(bcWin) + " of " + str.tostring(bcN) + " won · avg " + f_pc(bcSum / bcN) + " · worst " + f_pc(bcWst) + (bcN < 10 ? " (few trades)" : "")
         _bcBg   = _bcNew ? color.new(#00c853, 0) : _bcIn and not _bcFull and close < bcPx ? _aB : _bcIn ? _gB : nz(bcWt) == 4 ? color.new(#00838f, 0) : nz(bcWt) >= 5 ? _aB : _nB
         _bcTx   = _bcNew ? color.black : color.white
         f_cell(0, 7, "CATCH\nBOTTOM", _bcBg, _bcTx)
-        f_cell(1, 7, _bcHead + (_bcL2 == "" ? "" : "\n" + _bcL2) + (_bcL3 == "" ? "" : "\n" + _bcL3) + (_bcL4 == "" ? "" : "\n" + _bcL4) + (_bcL5 == "" ? "" : "\n" + _bcL5), _bcBg, _bcTx)
+        f_cell(1, 7, _bcHead + (_bcL2 == "" ? "" : "\n" + _bcL2) + (_bcL3 == "" ? "" : "\n" + _bcL3) + (_bcL4 == "" ? "" : "\n" + _bcL4) + (_bcL6 == "" ? "" : "\n" + _bcL6) + (_bcL5 == "" ? "" : "\n" + _bcL5) + (_bcL7 == "" ? "" : "\n" + _bcL7), _bcBg, _bcTx)
 
     // ROW 9 — RECESSION
     if recOn
