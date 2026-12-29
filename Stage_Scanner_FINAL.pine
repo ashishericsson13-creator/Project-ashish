@@ -753,6 +753,9 @@ type snapPt
     int   brk
     int   sw
     int   shk
+    float l100
+    float vwH
+    float vwL
 
 f_vote(float _a, float _b) =>
     na(_a) or na(_b) ? 0 : _a > _b ? 1 : -1
@@ -766,6 +769,23 @@ f_snap(int _mid) =>
     _l   = ta.sma(close, 200)
     _sM  = _m - _m[5]
     _sL  = _l - _l[10]
+    _l1h = ta.sma(close, 100)
+    // Anchored VWAP: the average price paid since the highest and the lowest
+    // close of the last 252 bars. Empty when the symbol has no volume.
+    _cPV = ta.cum(close * nz(volume))
+    _cVo = ta.cum(nz(volume))
+    max_bars_back(_cPV, 300)
+    max_bars_back(_cVo, 300)
+    _oH  = -ta.highestbars(close, 252)
+    _oL  = -ta.lowestbars(close, 252)
+    _bH0 = nz(_oH) + 1
+    _bL0 = nz(_oL) + 1
+    _pH0 = nz(_cPV[_bH0])
+    _qH0 = nz(_cVo[_bH0])
+    _pL0 = nz(_cPV[_bL0])
+    _qL0 = nz(_cVo[_bL0])
+    _vwH = na(_oH) or _cVo - _qH0 <= 0 ? na : (_cPV - _pH0) / (_cVo - _qH0)
+    _vwL = na(_oL) or _cVo - _qL0 <= 0 ? na : (_cPV - _pL0) / (_cVo - _qL0)
     // trendlines: the last two falling tops, the last two rising bottoms
     _ph  = ta.pivothigh(high, 5, 5)
     _pl  = ta.pivotlow(low, 5, 5)
@@ -874,7 +894,7 @@ f_snap(int _mid) =>
     _sL2 = ta.lowest(low, 20)[1]
     _shA = ta.barssince(low < _sL2 and close > _sL2)
     // Averages use the live price. Candles only count once the bar is finished.
-    snapPt.new(close, _e9, _e21, _m, _l, _sM, _sL, _tDn, _tUp, _bul, _cnt, _done ? _pN : _pN[1], _done ? _pT : _pT[1], _done ? _nB : _nB[1], _done ? _nS : _nS[1], _done ? _bk : _bk[1], _done ? _hl : _hl[1], _done ? _shA : _shA[1])
+    snapPt.new(close, _e9, _e21, _m, _l, _sM, _sL, _tDn, _tUp, _bul, _cnt, _done ? _pN : _pN[1], _done ? _pT : _pT[1], _done ? _nB : _nB[1], _done ? _nS : _nS[1], _done ? _bk : _bk[1], _done ? _hl : _hl[1], _done ? _shA : _shA[1], _l1h, _vwH, _vwL)
 
 snapD = request.security(syminfo.tickerid, "D", f_snap(50), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
 snapW = request.security(syminfo.tickerid, "W", f_snap(30), ignore_invalid_symbol = true, lookahead = barmerge.lookahead_off)
@@ -1542,7 +1562,7 @@ if barstate.islast
         _lnBg = _qAvl == 0 ? _nB : _sxLD == 1 and _sxLW == 1 ? _gB : _sxLD == -1 and _sxLW == -1 ? _rB : _aB
         _lnTx = color.white
         _sxL1 = "DAY " + f_bb(_sxLD) + " " + str.tostring(nz(_sxD.lnB)) + "/" + str.tostring(nz(_sxD.lnN)) + " · WEEK " + f_bb(_sxLW) + " " + str.tostring(nz(_sxW.lnB)) + "/" + str.tostring(nz(_sxW.lnN))
-        _sxL2 = "Day: 9 " + f_tick(_sx9, _sxD.e9) + " 21 " + f_tick(_sx21, _sxD.e21) + " 50 " + f_tick(_qA50d, dD50) + " 200 " + f_tick(_qA200d, dD200) + _qCross + "\n" + f_trl(nz(_sxD.tDn), nz(_sxD.tUp))
+        _sxL2 = "Day: 9 " + f_tick(_sx9, _sxD.e9) + " 21 " + f_tick(_sx21, _sxD.e21) + " 50 " + f_tick(_qA50d, dD50) + " 100 " + f_tick(_sxD.px > _sxD.l100, _sxD.l100) + " 200 " + f_tick(_qA200d, dD200) + _qCross + "\n" + f_trl(nz(_sxD.tDn), nz(_sxD.tUp)) + (na(_sxD.vwH) or na(_sxD.vwL) ? "" : "\nVWAP: from 1-yr high " + f_p(_sxD.vwH) + " " + f_tick(_sxD.px > _sxD.vwH, _sxD.vwH) + " · from 1-yr low " + f_p(_sxD.vwL) + " " + f_tick(_sxD.px > _sxD.vwL, _sxD.vwL))
         _sxL3 = "Week: 9 " + f_tick(_sxW.px > _sxW.e9, _sxW.e9) + " 21 " + f_tick(_sxW.px > _sxW.e21, _sxW.e21) + " 30 " + f_tick(_qA30, m30Me) + " 200 " + f_tick(_qA200w, w200) + (na(slpMe) ? "" : slpMe > flatPct ? " · 30W rising" : slpMe < -flatPct ? " · 30W falling" : " · 30W flat") + "\n" + f_trl(nz(_sxW.tDn), nz(_sxW.tUp))
         f_cell(0, 3, "LINES", _lnBg, _lnTx)
         f_cell(1, 3, _sxL1 + "\n" + _sxL2 + "\n" + _sxL3, _lnBg, _lnTx)
@@ -1711,10 +1731,12 @@ if barstate.islast
         _bcSz   = na(_bcDst) ? na : math.min(maxPos, riskPct / _bcDst * 100)
         _bcL6   = na(_bcSz) or not (_bcNew or nz(bcWt) == 4 and not _bcIn) ? "" : "Size: " + (_bcFull ? str.tostring(_bcSz, "#.#") + "% of account" : str.tostring(_bcSz / 2, "#.#") + "% of account now, " + str.tostring(_bcSz, "#.#") + "% after ADD") + " (risk " + str.tostring(riskPct, "#.#") + "%)"
         _bcL7   = nz(bcN) == 0 ? "" : "Past signals here: " + str.tostring(bcWin) + " of " + str.tostring(bcN) + " won · avg " + f_pc(bcSum / bcN) + " · worst " + f_pc(bcWst) + (bcN < 10 ? " (few trades)" : "")
+        // in the test, buys above this VWAP held their low more often (both halves of the data)
+        _bcL8   = na(_sxD.vwH) or not (_bcNew or nz(bcWt) == 4 and not _bcIn) ? "" : _sxD.px > _sxD.vwH ? "Stronger signal: above VWAP from 1-yr high ✔" : "Normal signal: below VWAP from 1-yr high " + f_p(_sxD.vwH)
         _bcBg   = _bcNew ? color.new(#00c853, 0) : _bcIn and not _bcFull and close < bcPx ? _aB : _bcIn ? _gB : nz(bcWt) == 4 ? color.new(#00838f, 0) : nz(bcWt) >= 5 ? _aB : _nB
         _bcTx   = _bcNew ? color.black : color.white
         f_cell(0, 7, "CATCH\nBOTTOM", _bcBg, _bcTx)
-        f_cell(1, 7, _bcHead + (_bcL2 == "" ? "" : "\n" + _bcL2) + (_bcL3 == "" ? "" : "\n" + _bcL3) + (_bcL4 == "" ? "" : "\n" + _bcL4) + (_bcL6 == "" ? "" : "\n" + _bcL6) + (_bcL5 == "" ? "" : "\n" + _bcL5) + (_bcL7 == "" ? "" : "\n" + _bcL7), _bcBg, _bcTx)
+        f_cell(1, 7, _bcHead + (_bcL2 == "" ? "" : "\n" + _bcL2) + (_bcL3 == "" ? "" : "\n" + _bcL3) + (_bcL4 == "" ? "" : "\n" + _bcL4) + (_bcL6 == "" ? "" : "\n" + _bcL6) + (_bcL8 == "" ? "" : "\n" + _bcL8) + (_bcL5 == "" ? "" : "\n" + _bcL5) + (_bcL7 == "" ? "" : "\n" + _bcL7), _bcBg, _bcTx)
 
     // ROW 9 — RECESSION
     if recOn
