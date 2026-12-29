@@ -1711,7 +1711,8 @@ if barstate.islast
         _bcHead = _bcNew ? "✅ BUY " + (_bcFull ? "FULL SIZE" : "HALF SIZE") + " — bottom signal"
           : _bcFull ? "► HOLD THE TREND — don't sell yet"
           : _bcIn ? "◷ HOLD HALF — not confirmed, don't add yet"
-          : nz(bcWt) == 4 ? "⚡ GET READY — needs a daily close above " + f_p(bcLvl)
+          : nz(bcWt) == 4 and bcLvl >= bcLow * 1.12 ? "⏳ WAIT — recent high " + f_p(bcLvl) + " is too far above the low"
+          : nz(bcWt) == 4 ? "⚡ GET READY — needs a daily close from " + f_p(bcLvl) + " to " + f_p(bcLow * 1.12)
           : nz(bcWt) == 5 ? "⏳ WAIT — for a dip to " + f_p(bcLow * 1.12) + " or a weekly close above " + f_p(dD50)
           : nz(bcWt) == 6 ? "⏳ TOO FAR from the low — wait"
           : nz(bcWt) == 3 ? "👁 LOW HOLDING — needs an 8% bounce, to " + f_p(bcLow * 1.08)
