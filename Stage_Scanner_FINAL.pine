@@ -1732,8 +1732,13 @@ if barstate.islast
         _bcSz   = na(_bcDst) ? na : math.min(maxPos, riskPct / _bcDst * 100)
         _bcL6   = na(_bcSz) or not (_bcNew or nz(bcWt) == 4 and not _bcIn) ? "" : "Size: " + (_bcFull ? str.tostring(_bcSz, "#.#") + "% of account" : str.tostring(_bcSz / 2, "#.#") + "% of account now, " + str.tostring(_bcSz, "#.#") + "% after ADD") + " (risk " + str.tostring(riskPct, "#.#") + "%)"
         _bcL7   = nz(bcN) == 0 ? "" : "Past signals here: " + str.tostring(bcWin) + " of " + str.tostring(bcN) + " won · avg " + f_pc(bcSum / bcN) + " · worst " + f_pc(bcWst) + (bcN < 10 ? " (few trades)" : "")
-        // in the test, buys above this VWAP held their low more often (both halves of the data)
-        _bcL8   = na(_sxD.vwH) or not (_bcNew or nz(bcWt) == 4 and not _bcIn) ? "" : _sxD.px > _sxD.vwH ? "Stronger signal: above VWAP from 1-yr high ✔" : "Normal signal: below VWAP from 1-yr high " + f_p(_sxD.vwH)
+        // in the tests, buys with daily RSI over 50, and buys above this VWAP, won more often and held their low more often
+        _bcSh   = _bcNew or nz(bcWt) == 4 and not _bcIn
+        _bcRk   = not na(dRsi) and dRsi > 50
+        _bcVk   = not na(_sxD.vwH) and _sxD.px > _sxD.vwH
+        _bcRt   = "RSI " + str.tostring(dRsi, "#.#") + (_bcRk ? " above 50 ✔" : " not above 50 ✘")
+        _bcVt   = na(_sxD.vwH) ? "" : " · " + (_bcVk ? "above" : "below") + " 1-yr-high VWAP " + f_p(_sxD.vwH) + (_bcVk ? " ✔" : " ✘")
+        _bcL8   = not _bcSh or na(dRsi) ? "" : "Strength " + str.tostring((_bcRk ? 1 : 0) + (_bcVk ? 1 : 0)) + " of " + (na(_sxD.vwH) ? "1" : "2") + ": " + _bcRt + _bcVt
         _bcBg   = _bcNew ? color.new(#00c853, 0) : _bcIn and not _bcFull and close < bcPx ? _aB : _bcIn ? _gB : nz(bcWt) == 4 ? color.new(#00838f, 0) : nz(bcWt) >= 5 ? _aB : _nB
         _bcTx   = _bcNew ? color.black : color.white
         f_cell(0, 7, "CATCH\nBOTTOM", _bcBg, _bcTx)
